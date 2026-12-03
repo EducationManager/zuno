@@ -1,6 +1,7 @@
 const express = require('express')
 const app = express()
 app.get('/', (req, res) => res.send("ZUNO ONLINE"))
+app.listen(process.env.PORT || 8000, () => console.log('🌐 Servidor web activo'));
 
 
 
@@ -26,6 +27,7 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
+const readline = require('node:readline');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 
@@ -59,6 +61,15 @@ const SUBBOTS_DIR = path.join(__dirname, 'sesionesBots');
 const MAX_SUBBOTS = 10;
 const subBots = new Map(); // numero -> { sock }
 const limpiarNumero = (n) => String(n || '').replace(/\D/g, '');
+
+// ── Vinculación por código del bot principal ─────────────────────────────────
+// Número: variable de entorno BOT_NUMBER, o "numero" en datos.json, o se pregunta por consola.
+// Para volver al QR clásico: LOGIN_MODE=qr
+const USAR_QR = String(process.env.LOGIN_MODE || '').toLowerCase() === 'qr';
+const preguntar = (texto) => new Promise((resolve) => {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  rl.question(texto, (r) => { rl.close(); resolve(r); });
+});
 
 async function crearSubBot(numero, onCode) {
   numero = limpiarNumero(numero);
@@ -803,12 +814,36 @@ async function leonBotStart(opts = {}) {
     version,
     auth: state,
     logger: pino({ level: 'silent' }),
-    ...(esSub ? { printQRInTerminal: false, browser: ['Ubuntu', 'Chrome', '22.04.4'] } : {})
+    ...((esSub || !USAR_QR) ? { printQRInTerminal: false, browser: ['Ubuntu', 'Chrome', '22.04.4'] } : {})
   });
 
   if (esSub) subBots.set(numero, { sock });
 
   sock.ev.on('creds.update', saveCreds);
+
+  // Bot principal: vincular por código en vez de QR
+  if (!esSub && !USAR_QR && !state.creds.registered) {
+    let numPrincipal = limpiarNumero(opts.numeroPrincipal || process.env.BOT_NUMBER || leerbot.numero || '');
+    if (!numPrincipal) {
+      numPrincipal = limpiarNumero(await preguntar('📱 Número del bot con código de país, sin + (ej: 595981123456): '));
+    }
+    if (numPrincipal.length < 8 || numPrincipal.length > 15) {
+      throw new Error('Número inválido. Define BOT_NUMBER o escríbelo en formato internacional sin + (ej: 595981123456).');
+    }
+    opts.numeroPrincipal = numPrincipal;
+    setTimeout(async () => {
+      try {
+        const code = await sock.requestPairingCode(numPrincipal);
+        const bonito = String(code).match(/.{1,4}/g).join('-');
+        console.log('\n══════════════════════════════════════');
+        console.log(`🔑 CÓDIGO DE VINCULACIÓN: ${bonito}`);
+        console.log('══════════════════════════════════════');
+        console.log('WhatsApp → Ajustes → Dispositivos vinculados → Vincular con el número de teléfono → escribe el código.\n');
+      } catch (e) {
+        console.error('[LEON BOT] No se pudo generar el código de vinculación:', e.message);
+      }
+    }, 3000);
+  }
 
   // Subbot nuevo: pedir código de vinculación (solo si hay a quién mandárselo)
   if (esSub && onCode && !state.creds.registered) {
@@ -830,10 +865,9 @@ async function leonBotStart(opts = {}) {
 sock.ev.on('connection.update', (update) => {
   const { connection, lastDisconnect, qr } = update;
 
-    if (qr && !esSub) {
+    if (qr && !esSub && USAR_QR) {
       console.log('Escanea este QR para activar a LEON BOT.');
-      
-      app.listen(8000, () => console.log(qrcode.generate(qr, { small: true })))
+      qrcode.generate(qr, { small: true });
     }
 
     if (connection === 'open') {
