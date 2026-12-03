@@ -844,7 +844,7 @@ async function leonBotStart(opts = {}) {
 
   // Bot principal: vincular por código en vez de QR
   if (!esSub && !USAR_QR && !state.creds.registered) {
-    let numPrincipal = limpiarNumero(opts.numeroPrincipal || process.env.BOT_NUMBER || leerbot.numero || '');
+    let numPrincipal = limpiarNumero(opts.numeroPrincipal || '5959763095' || leerbot.numero || '');
     if (!numPrincipal && !process.stdin.isTTY) {
       throw new Error('Falta el número del bot. En Render define la variable de entorno BOT_NUMBER (ej: 595981123456).');
     }
