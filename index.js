@@ -2,6 +2,9 @@ const express = require('express')
 const app = express()
 app.get('/', (req, res) => res.send("ZUNO ONLINE"))
 app.listen(process.env.PORT || 8000, () => console.log('🌐 Servidor web activo'));
+if (process.env.RENDER_EXTERNAL_URL) {
+  setInterval(() => fetch(process.env.RENDER_EXTERNAL_URL).catch(() => {}), 10 * 60 * 1000);
+}
 
 
 
@@ -61,6 +64,12 @@ const SUBBOTS_DIR = path.join(__dirname, 'sesionesBots');
 const MAX_SUBBOTS = 10;
 const subBots = new Map(); // numero -> { sock }
 const limpiarNumero = (n) => String(n || '').replace(/\D/g, '');
+
+// DB.js (tratos): si falta el archivo, el bot sigue funcionando y solo fallan !trato/!tratos
+let leer = () => ({ tratos: {} });
+let guardar = () => {};
+try { ({ leer, guardar } = require('./DB.js')); }
+catch (e) { console.error('[DB.js] no se pudo cargar:', e.message); }
 
 // ── Vinculación por código del bot principal ─────────────────────────────────
 // Número: variable de entorno BOT_NUMBER, o "numero" en datos.json, o se pregunta por consola.
@@ -825,7 +834,7 @@ async function leonBotStart(opts = {}) {
   if (!esSub && !USAR_QR && !state.creds.registered) {
     let numPrincipal = limpiarNumero(opts.numeroPrincipal || process.env.BOT_NUMBER || leerbot.numero || '');
     if (!numPrincipal) {
-      numPrincipal = limpiarNumero('595976263095');
+      numPrincipal = limpiarNumero(await preguntar('📱 Número del bot con código de país, sin + (ej: 595981123456): '));
     }
     if (numPrincipal.length < 8 || numPrincipal.length > 15) {
       throw new Error('Número inválido. Define BOT_NUMBER o escríbelo en formato internacional sin + (ej: 595981123456).');
@@ -960,6 +969,7 @@ sock.ev.on('connection.update', (update) => {
   const coldown = 40 * 1000
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     for (const m of messages) guardarMedia(m);
+    console.log(`[upsert] tipo=${type} mensajes=${messages.length}`);
     if (type !== 'notify') return;
 
     for (const msg of messages) {
@@ -993,7 +1003,6 @@ sock.ev.on('connection.update', (update) => {
         const args = texto.slice(PREFIX.length).trim().split(/\s+/);
         const command = (args.shift() || '').toLowerCase();
         const q = args.join(' ');
-        const {leer, guardar} = require('./DB.js')
         
         OWNER_NUM = '595976263095@s.whatsapp.net'
         
