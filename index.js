@@ -816,11 +816,23 @@ async function leonBotStart(opts = {}) {
   const { sessionDir = 'auth_info_baileys', numero = null, esSub = false, onCode = null } = opts;
   const etiqueta = esSub ? `SUBBOT ${numero}` : 'LEON BOT';
 
+  console.log(`▶️ Iniciando ${etiqueta}...`);
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
-  const { version } = await fetchLatestBaileysVersion();
+  console.log(`🔐 ${etiqueta}: sesión registrada = ${!!state.creds.registered}`);
+
+  // Si la consulta de versión se cuelga, se sigue con la versión por defecto de Baileys
+  let version;
+  try {
+    ({ version } = await Promise.race([
+      fetchLatestBaileysVersion(),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout 10s')), 10000))
+    ]));
+  } catch (e) {
+    console.error(`[${etiqueta}] versión de WhatsApp no disponible (${e.message}), uso la de Baileys.`);
+  }
 
   const sock = makeWASocket({
-    version,
+    ...(version ? { version } : {}),
     auth: state,
     logger: pino({ level: 'silent' }),
     ...((esSub || !USAR_QR) ? { printQRInTerminal: false, browser: ['Ubuntu', 'Chrome', '22.04.4'] } : {})
@@ -833,6 +845,9 @@ async function leonBotStart(opts = {}) {
   // Bot principal: vincular por código en vez de QR
   if (!esSub && !USAR_QR && !state.creds.registered) {
     let numPrincipal = limpiarNumero(opts.numeroPrincipal || process.env.BOT_NUMBER || leerbot.numero || '');
+    if (!numPrincipal && !process.stdin.isTTY) {
+      throw new Error('Falta el número del bot. En Render define la variable de entorno BOT_NUMBER (ej: 595981123456).');
+    }
     if (!numPrincipal) {
       numPrincipal = limpiarNumero(await preguntar('📱 Número del bot con código de país, sin + (ej: 595981123456): '));
     }
@@ -873,6 +888,7 @@ async function leonBotStart(opts = {}) {
 
 sock.ev.on('connection.update', (update) => {
   const { connection, lastDisconnect, qr } = update;
+  if (connection) console.log(`[${etiqueta}] connection = ${connection}`);
 
     if (qr && !esSub && USAR_QR) {
       console.log('Escanea este QR para activar a LEON BOT.');
