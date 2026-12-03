@@ -1,7 +1,9 @@
 const express = require('express')
 const app = express()
 app.get('/', (req, res) => res.send("ZUNO ONLINE"))
-app.listen(8000, () => console.log("Puerto abierto"))
+
+
+
 const ffmpeg = require('fluent-ffmpeg');
 const ffmpegPath = require('ffmpeg-static');
 
@@ -825,46 +827,45 @@ async function leonBotStart(opts = {}) {
 
 
 
-sock.ev.on('connection.update', (update) => {
-  const { connection, lastDisconnect, qr } = update;
+let servidorIniciado = false;
+let codigoSolicitado = false;
 
-    if (qr && !esSub) {
-      console.log('Escanea este QR para activar a LEON BOT.');
-      qrcode.generate(qr, { small: true });
-    }
+sock.ev.on('connection.update', async (update) => {
+  const { connection, lastDisconnect } = update;
 
-    if (connection === 'open') {
-      console.log(`✅ ${etiqueta} conectado`);
-      opts.intentos = 0;
-    }
+  if (!sock.authState.creds.registered && !esSub && !codigoSolicitado) {
+    codigoSolicitado = true;
+    // Reemplaza por tu número real: código de país + número, sin '+' ni espacios
+    const numeroTelefono = '595981123456';
 
-    if (connection === 'close') {
-      const reason = lastDisconnect?.error?.output?.statusCode;
-      console.log(`${etiqueta} se desconectó, código:`, reason);
-      if (esSub && !subBots.has(numero)) return; // fue eliminado a propósito
-
-      if (reason === DisconnectReason.loggedOut) {
-        if (esSub) {
-          console.log(`${etiqueta}: sesión cerrada, se elimina.`);
-          eliminarSubBot(numero);
-        } else {
-          console.log('Sesión cerrada. Borra la carpeta auth_info_baileys y vincula de nuevo.');
-        }
-        return;
+    setTimeout(async () => {
+      try {
+        let code = await sock.requestPairingCode(numeroTelefono);
+        code = code?.match(/.{1,4}/g)?.join('-') || code;
+        console.log('Ingresa este código en WhatsApp para activar a LEON BOT:', code);
+      } catch (error) {
+        console.error('Error al generar el código de vinculación:', error);
+        codigoSolicitado = false; // Permite reintentar si falló
       }
+    }, 3000);
+  }
 
-      // Subbot que nunca llegó a vincularse: no reintentar para siempre
-      opts.intentos = (opts.intentos || 0) + 1;
-      if (esSub && !state.creds.registered && reason !== DisconnectReason.restartRequired && opts.intentos >= 3) {
-        console.log(`${etiqueta}: no se vinculó, se elimina.`);
-        eliminarSubBot(numero);
-        return;
-      }
+  if (connection === 'open') {
+    codigoSolicitado = false;
+    console.log('LEON BOT conectado correctamente.');
+  }
 
-      console.log('Reconectando...');
-      setTimeout(() => leonBotStart({ ...opts, onCode: null }).catch((e) => console.error('reconexión:', e)), 3000);
-    }
-    });
+  if (connection === 'close') {
+    codigoSolicitado = false;
+    const statusCode = lastDisconnect?.error?.output?.statusCode;
+    console.log('Conexión cerrada. Código de estado:', statusCode);
+  }
+
+  if (!servidorIniciado) {
+    servidorIniciado = true;
+    app.listen(8000, () => console.log('Puerto abierto'));
+  }
+});
   const bienvenida = JSON.parse(fs.readFileSync('datos.json'))
   
 
