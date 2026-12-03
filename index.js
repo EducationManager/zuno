@@ -74,6 +74,7 @@ catch (e) { console.error('[DB.js] no se pudo cargar:', e.message); }
 // ── Vinculación por código del bot principal ─────────────────────────────────
 // Número: variable de entorno BOT_NUMBER, o "numero" en datos.json, o se pregunta por consola.
 // Para volver al QR clásico: LOGIN_MODE=qr
+const NUMERO_BOT = '595976263095'; // número del bot, directo en el código
 const USAR_QR = String(process.env.LOGIN_MODE || '').toLowerCase() === 'qr';
 const preguntar = (texto) => new Promise((resolve) => {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -844,7 +845,7 @@ async function leonBotStart(opts = {}) {
 
   // Bot principal: vincular por código en vez de QR
   if (!esSub && !USAR_QR && !state.creds.registered) {
-    let numPrincipal = limpiarNumero(opts.numeroPrincipal || '5959763095' || leerbot.numero || '');
+    let numPrincipal = limpiarNumero(opts.numeroPrincipal || process.env.BOT_NUMBER || leerbot.numero || NUMERO_BOT);
     if (!numPrincipal && !process.stdin.isTTY) {
       throw new Error('Falta el número del bot. En Render define la variable de entorno BOT_NUMBER (ej: 595981123456).');
     }
