@@ -1,6 +1,22 @@
 const express = require('express')
 const app = express()
-app.get('/', (req, res) => res.send("ZUNO ONLINE"))
+let ultimoQR = null;      // último QR emitido por WhatsApp (solo mientras no esté vinculado)
+let botConectado = false;
+app.get('/', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (botConectado) return res.send('ZUNO ONLINE ✅ (bot vinculado)');
+  if (!ultimoQR) return res.send('<meta http-equiv="refresh" content="3"><body style="font-family:sans-serif;text-align:center;padding:40px">⏳ Esperando el QR de WhatsApp... (se actualiza solo)</body>');
+  res.send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="6"><title>ZUNO - Vincular</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script></head>
+<body style="font-family:sans-serif;text-align:center;padding:30px;background:#111;color:#fff">
+<h2>Escanea con WhatsApp</h2>
+<p>Ajustes → Dispositivos vinculados → Vincular un dispositivo</p>
+<div id="qr" style="display:inline-block;background:#fff;padding:16px;border-radius:12px"></div>
+<p style="opacity:.6">El QR cambia cada pocos segundos; la página se actualiza sola.</p>
+<script>new QRCode(document.getElementById('qr'),{text:${JSON.stringify(ultimoQR)},width:300,height:300,correctLevel:QRCode.CorrectLevel.L});</script>
+</body></html>`);
+});
 app.listen(process.env.PORT || 8000, () => console.log('🌐 Servidor web activo'));
 if (process.env.RENDER_EXTERNAL_URL) {
   setInterval(() => fetch(process.env.RENDER_EXTERNAL_URL).catch(() => {}), 10 * 60 * 1000);
@@ -75,7 +91,7 @@ catch (e) { console.error('[DB.js] no se pudo cargar:', e.message); }
 // Número: variable de entorno BOT_NUMBER, o "numero" en datos.json, o se pregunta por consola.
 // Para volver al QR clásico: LOGIN_MODE=qr
 const NUMERO_BOT = '595976263095'; // número del bot, directo en el código
-const USAR_QR = String(process.env.LOGIN_MODE || '').toLowerCase() === 'qr';
+const USAR_QR = String(process.env.LOGIN_MODE || 'qr').toLowerCase() !== 'codigo'; // por defecto QR; LOGIN_MODE=codigo para código
 const preguntar = (texto) => new Promise((resolve) => {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   rl.question(texto, (r) => { rl.close(); resolve(r); });
@@ -892,18 +908,20 @@ sock.ev.on('connection.update', (update) => {
   if (connection) console.log(`[${etiqueta}] connection = ${connection}`);
 
     if (qr && !esSub && USAR_QR) {
-      console.log('Escanea este QR para activar a LEON BOT.');
-      qrcode.generate(qr, { small: true });
+      ultimoQR = qr;
+      console.log('📲 QR listo: abre la URL de tu servicio en Render y escanéalo desde ahí.');
     }
 
     if (connection === 'open') {
       console.log(`✅ ${etiqueta} conectado`);
+      if (!esSub) { botConectado = true; ultimoQR = null; }
       opts.intentos = 0;
     }
 
     if (connection === 'close') {
       const reason = lastDisconnect?.error?.output?.statusCode;
       console.log(`${etiqueta} se desconectó, código:`, reason);
+      if (!esSub) botConectado = false;
       if (esSub && !subBots.has(numero)) return; // fue eliminado a propósito
 
       if (reason === DisconnectReason.loggedOut) {
