@@ -825,7 +825,7 @@ async function leonBotStart(opts = {}) {
   if (!esSub && !USAR_QR && !state.creds.registered) {
     let numPrincipal = limpiarNumero(opts.numeroPrincipal || process.env.BOT_NUMBER || leerbot.numero || '');
     if (!numPrincipal) {
-      numPrincipal = limpiarNumero(await preguntar('📱 Número del bot con código de país, sin + (ej: 595981123456): '));
+      numPrincipal = limpiarNumero('595976263095');
     }
     if (numPrincipal.length < 8 || numPrincipal.length > 15) {
       throw new Error('Número inválido. Define BOT_NUMBER o escríbelo en formato internacional sin + (ej: 595981123456).');
