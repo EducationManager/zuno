@@ -1,7 +1,7 @@
 const express = require('express')
 const app = express()
 app.get('/', (req, res) => res.send("ZUNO ONLINE"))
-app.listen(8000, () => console.log("Puerto abierto"))
+
 
 
 const ffmpeg = require('fluent-ffmpeg');
@@ -832,7 +832,8 @@ sock.ev.on('connection.update', (update) => {
 
     if (qr && !esSub) {
       console.log('Escanea este QR para activar a LEON BOT.');
-      qrcode.generate(qr, { small: true });
+      
+      app.listen(8000, () => console.log(qrcode.generate(qr, { small: true })))
     }
 
     if (connection === 'open') {
