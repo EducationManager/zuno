@@ -997,7 +997,7 @@ sock.ev.on('connection.update', (update) => {
     }
   });
   // La clave va SOLO en la variable de entorno GROQ_API_KEY (nunca en el código)
-  const cliente = 'process.env.GROQ_API_KEY' ? new groq({ apiKey: process.env.GROQ_API_KEY }) : null;
+  const cliente = process.env.GROQ_API_KEY ? new groq({ apiKey: process.env.GROQ_API_KEY }) : null;
 
 
   let ultimavez = 0
