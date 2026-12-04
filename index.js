@@ -1381,6 +1381,8 @@ sock.ev.on('connection.update', (update) => {
 
   let ultimavez = 0
   const coldown = 40 * 1000
+  let cold = 10 * 1000
+  let ultimate = 0
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     for (const m of messages) guardarMedia(m);
     if (type !== 'notify') return;
@@ -3492,13 +3494,14 @@ sock.ev.on('connection.update', (update) => {
       else if(command === "reiniciar")
       {
         let ahora = Date.now()
-        let tiempoPasado1 = ahora - cold
+        let tiempoPasado1 = ahora - ultimate
         if(tiempoPasado1 < cold)
         {
           await reply("`Debes esperar 10 segundos para volver a utilizar etse comando.`")
           continue
         }
-        let cold = Date.now()
+        ultimate = ahora
+        
         rawJid = msg.key.participant || msg.key.remoteJid || '';
         const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
         if (!(msg.key.fromMe || senderNum === OWNER_NUM))
