@@ -1918,7 +1918,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             `      ${esSub ? (subbot_name || bot_name) : bot_name}\n` +
             `                        🟢\n` +
             `┗━━━━━━━━━━━━━━━━━━━┛\n\n` +
-            '> ¡Hola!' + `${nombre}` + '> 👋\nMira todos los comandos disponibles.\n' +
+            '> ¡Hola!' + `${nombre}` + ' ' + ' 👋\nMira todos los comandos disponibles.\n' +
 
             seccion('🎮  𝗝𝗨𝗘𝗚𝗢𝗦', [
               '*!mi-saiyajin*',
