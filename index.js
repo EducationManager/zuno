@@ -1522,6 +1522,7 @@ sock.ev.on('connection.update', (update) => {
           if(!esDueno)
           {
             await reply("No eres dueño del bot.")
+            continue
           }
           const datos = leerDatos()
           
