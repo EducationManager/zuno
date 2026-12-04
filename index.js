@@ -22,10 +22,7 @@ if (process.env.RENDER_EXTERNAL_URL) {
   setInterval(() => fetch(process.env.RENDER_EXTERNAL_URL).catch(() => {}), 10 * 60 * 1000);
 }
 
-async function getDB()
-{
-  let res = await fetch(`https://api.jsonbin.io/v3/b/${process.env.JSONBIN_ID}/lastest`)
-}
+
 
 const ffmpeg = require('fluent-ffmpeg');
 const ffmpegPath = require('ffmpeg-static');
@@ -34,6 +31,8 @@ const ffmpegPath = require('ffmpeg-static');
 const {
   default: makeWASocket,
   useMultiFileAuthState,
+  initAuthCreds,
+  BufferJSON,
   DisconnectReason,
   fetchLatestBaileysVersion,
   downloadMediaMessage,
@@ -67,9 +66,9 @@ const groq = require("groq-sdk")
 const mediaCache = new Map();
 const MAX_MEDIA_CACHE = 300;
 const sesionesSaudio = new Map();
-const leerbot = JSON.parse(fs.readFileSync('datos.json'))
-let bot_name = leerbot.name
-let subbot_name = leerbot.subbotname
+let leerbot = {}   // se llena al arrancar, después de cargar los datos
+let bot_name
+let subbot_name
 
 const SESION_TTL_MS = 2 * 60 * 1000;
 const MAX_MEDIA_BYTES = 12 * 1024 * 1024;
@@ -84,11 +83,130 @@ const MAX_SUBBOTS = 10;
 const subBots = new Map(); // numero -> { sock }
 const limpiarNumero = (n) => String(n || '').replace(/\D/g, '');
 
-// DB.js (tratos): si falta el archivo, el bot sigue funcionando y solo fallan !trato/!tratos
-let leer = () => ({ tratos: {} });
-let guardar = () => {};
-try { ({ leer, guardar } = require('./DB.js')); }
-catch (e) { console.error('[DB.js] no se pudo cargar:', e.message); }
+// ── MongoDB: datos y sesiones persistentes (Render borra el disco al reiniciar) ──
+// Define la variable de entorno MONGODB_URI en Render. Sin ella se usan archivos locales.
+const MONGODB_URI = process.env.MONGODB_URI || '';
+let mongoDb = null;
+const cacheDocs = {};   // nombre -> objeto en memoria (lectura síncrona)
+const colaDocs = {};    // nombre -> promesa, para guardar en orden
+
+async function conectarMongo() {
+  if (!MONGODB_URI) {
+    console.warn('⚠️ MONGODB_URI no está definida: se guarda en archivos locales (en Render se pierden al reiniciar).');
+    return;
+  }
+  let MongoClient;
+  try { ({ MongoClient } = require('mongodb')); }
+  catch { throw new Error("Falta el paquete 'mongodb'. Agrégalo a package.json: \"mongodb\": \"^6.10.0\""); }
+  const client = new MongoClient(MONGODB_URI, { serverSelectionTimeoutMS: 15000 });
+  await client.connect();
+  mongoDb = client.db(process.env.MONGODB_DB || 'zuno');
+  await mongoDb.collection('auth').createIndex({ s: 1 });
+  console.log('🍃 MongoDB conectado');
+}
+
+// Documentos JSON (datos, tratos, numero). Se guardan como texto para evitar problemas con claves con "." (JIDs)
+async function cargarDoc(nombre, porDefecto) {
+  let data;
+  if (mongoDb) {
+    const d = await mongoDb.collection('config').findOne({ _id: nombre });
+    if (d) data = JSON.parse(d.json);
+  }
+  if (data === undefined) {
+    // primera vez: se siembra con el archivo local del repo (si existe)
+    try { data = JSON.parse(fs.readFileSync(`${nombre}.json`, 'utf8')); } catch { data = porDefecto; }
+    cacheDocs[nombre] = data;
+    guardarDoc(nombre, data);
+    await colaDocs[nombre];
+  }
+  cacheDocs[nombre] = data;
+}
+const leerDoc = (nombre, porDefecto = {}) => JSON.parse(JSON.stringify(cacheDocs[nombre] ?? porDefecto));
+function guardarDoc(nombre, obj) {
+  const json = JSON.stringify(obj);
+  cacheDocs[nombre] = JSON.parse(json);
+  colaDocs[nombre] = (colaDocs[nombre] || Promise.resolve()).then(async () => {
+    try {
+      if (mongoDb) await mongoDb.collection('config').updateOne({ _id: nombre }, { $set: { json } }, { upsert: true });
+      else fs.writeFileSync(`${nombre}.json`, JSON.stringify(JSON.parse(json), null, 2));
+    } catch (e) { console.error(`[guardarDoc ${nombre}]`, e.message); }
+  });
+}
+const leerDatos = () => leerDoc('datos', {});
+const guardarDatos = (d) => guardarDoc('datos', d);
+const leer = () => leerDoc('tratos', { tratos: {} });          // tratos (antes DB.js / nedb)
+const guardar = (db) => guardarDoc('tratos', db);
+
+// Sesión de WhatsApp en MongoDB (equivalente a useMultiFileAuthState)
+async function usarAuthState(sessionDir) {
+  if (!mongoDb) return useMultiFileAuthState(sessionDir);
+  const sid = path.basename(sessionDir);
+  const col = mongoDb.collection('auth');
+  const idDe = (n) => `${sid}:${n}`;
+  const leerK = async (n) => {
+    const d = await col.findOne({ _id: idDe(n) });
+    return d ? JSON.parse(d.v, BufferJSON.reviver) : null;
+  };
+  const creds = (await leerK('creds')) || initAuthCreds();
+  return {
+    state: {
+      creds,
+      keys: {
+        get: async (type, ids) => {
+          const data = {};
+          await Promise.all(ids.map(async (kid) => {
+            let value = await leerK(`${type}-${kid}`);
+            if (type === 'app-state-sync-key' && value) value = proto.Message.AppStateSyncKeyData.fromObject(value);
+            data[kid] = value;
+          }));
+          return data;
+        },
+        set: async (data) => {
+          const ops = [];
+          for (const type in data) {
+            for (const kid in data[type]) {
+              const value = data[type][kid];
+              const _id = idDe(`${type}-${kid}`);
+              ops.push(value
+                ? { updateOne: { filter: { _id }, update: { $set: { v: JSON.stringify(value, BufferJSON.replacer), s: sid } }, upsert: true } }
+                : { deleteOne: { filter: { _id } } });
+            }
+          }
+          if (ops.length) await col.bulkWrite(ops, { ordered: false });
+        }
+      }
+    },
+    saveCreds: async () => {
+      await col.updateOne({ _id: idDe('creds') }, { $set: { v: JSON.stringify(creds, BufferJSON.replacer), s: sid } }, { upsert: true });
+    }
+  };
+}
+async function borrarSesionMongo(sid) {
+  if (mongoDb) await mongoDb.collection('auth').deleteMany({ s: sid });
+}
+// Números de subbots con sesión guardada
+async function listarSesionesSub() {
+  const res = [];
+  if (mongoDb) {
+    const ids = await mongoDb.collection('auth').distinct('s', { s: /^sub-\d+$/ });
+    for (const sid of ids) {
+      const d = await mongoDb.collection('auth').findOne({ _id: `${sid}:creds` });
+      let registrada = false;
+      try { registrada = !!JSON.parse(d.v, BufferJSON.reviver).registered; } catch {}
+      if (registrada) res.push(sid.slice(4)); else await borrarSesionMongo(sid); // nunca se vinculó
+    }
+    return res;
+  }
+  if (!fs.existsSync(SUBBOTS_DIR)) return res;
+  for (const d of fs.readdirSync(SUBBOTS_DIR)) {
+    const m = d.match(/^sub-(\d+)$/);
+    if (!m) continue;
+    const dir = path.join(SUBBOTS_DIR, d);
+    if (!fs.existsSync(path.join(dir, 'creds.json'))) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} continue; }
+    res.push(m[1]);
+  }
+  return res;
+}
 
 // ── Vinculación por código del bot principal ─────────────────────────────────
 // Número: variable de entorno BOT_NUMBER, o "numero" en datos.json, o se pregunta por consola.
@@ -128,21 +246,14 @@ async function eliminarSubBot(numero) {
     try { await entrada.sock.logout(); } catch { try { entrada.sock.end(undefined); } catch {} }
   }
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  await borrarSesionMongo(`sub-${numero}`);
   return !!entrada;
 }
 
 async function restaurarSubBots() {
-  if (!fs.existsSync(SUBBOTS_DIR)) return;
-  for (const d of fs.readdirSync(SUBBOTS_DIR)) {
-    const m = d.match(/^sub-(\d+)$/);
-    if (!m) continue;
-    const dir = path.join(SUBBOTS_DIR, d);
-    if (!fs.existsSync(path.join(dir, 'creds.json'))) { // sesión que nunca se vinculó
-      try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
-      continue;
-    }
-    try { await crearSubBot(m[1]); console.log(`♻️ Subbot restaurado: ${m[1]}`); }
-    catch (e) { console.error(`[subbot ${m[1]}] no se pudo restaurar:`, e.message); }
+  for (const num of await listarSesionesSub()) {
+    try { await crearSubBot(num); console.log(`♻️ Subbot restaurado: ${num}`); }
+    catch (e) { console.error(`[subbot ${num}] no se pudo restaurar:`, e.message); }
   }
 }
 
@@ -155,6 +266,47 @@ function guardarMedia(msg) {
     const oldest = mediaCache.keys().next().value;
     mediaCache.delete(oldest);
   }
+}
+
+// ── Consulta a Tikwm con reintentos, 2 hosts y logs del error real ───────────
+async function consultarTikwm(url) {
+  const hosts = ['https://tikwm.com/api/', 'https://www.tikwm.com/api/'];
+  const headers = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+    Accept: 'application/json, text/plain, */*',
+    Origin: 'https://www.tikwm.com',
+    Referer: 'https://www.tikwm.com/',
+    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'
+  };
+  let ultimoError = new Error('Sin respuesta de Tikwm');
+  for (const host of hosts) {
+    for (let intento = 1; intento <= 2; intento++) {
+      try {
+        const res = await fetch(host, {
+          method: 'POST',
+          headers,
+          body: new URLSearchParams({ url, hd: '1' }).toString()
+        });
+        const texto = await res.text();
+        if (!res.ok) {
+          ultimoError = new Error(`HTTP ${res.status} - ${texto.slice(0, 150).replace(/\s+/g, ' ')}`);
+          console.error(`[tikwm] ${host} intento ${intento}:`, ultimoError.message);
+          continue;
+        }
+        let json;
+        try { json = JSON.parse(texto); }
+        catch { ultimoError = new Error('Respuesta no JSON: ' + texto.slice(0, 150).replace(/\s+/g, ' ')); console.error('[tikwm]', ultimoError.message); continue; }
+        if (json.code === 0 && json.data) return json.data;
+        ultimoError = new Error(`tikwm code ${json.code}: ${json.msg}`);
+        console.error(`[tikwm] ${host} intento ${intento}:`, ultimoError.message);
+        if (/limit/i.test(String(json.msg || ''))) await new Promise(r => setTimeout(r, 1500));
+      } catch (e) {
+        ultimoError = e;
+        console.error(`[tikwm] ${host} intento ${intento}:`, e.message);
+      }
+    }
+  }
+  throw ultimoError;
 }
 
 // ── Conversión de video MP4 para TikTok ──────────────────────────────────────
@@ -837,7 +989,7 @@ async function leonBotStart(opts = {}) {
   const etiqueta = esSub ? `SUBBOT ${numero}` : 'LEON BOT';
 
   console.log(`▶️ Iniciando ${etiqueta}...`);
-  const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
+  const { state, saveCreds } = await usarAuthState(sessionDir);
   console.log(`🔐 ${etiqueta}: sesión registrada = ${!!state.creds.registered}`);
 
   // Si la consulta de versión se cuelga, se sigue con la versión por defecto de Baileys
@@ -932,7 +1084,11 @@ sock.ev.on('connection.update', (update) => {
           console.log(`${etiqueta}: sesión cerrada, se elimina.`);
           eliminarSubBot(numero);
         } else {
-          console.log('Sesión cerrada. Borra la carpeta auth_info_baileys y vincula de nuevo.');
+          console.log('Sesión cerrada desde el celular: se borra y se genera un QR nuevo.');
+          borrarSesionMongo(path.basename(sessionDir)).finally(() => {
+            try { fs.rmSync(sessionDir, { recursive: true, force: true }); } catch {}
+            setTimeout(() => leonBotStart({ ...opts }).catch((e) => console.error('reconexión:', e)), 3000);
+          });
         }
         return;
       }
@@ -949,7 +1105,7 @@ sock.ev.on('connection.update', (update) => {
       setTimeout(() => leonBotStart({ ...opts, onCode: null }).catch((e) => console.error('reconexión:', e)), 3000);
     }
     });
-  const bienvenida = JSON.parse(fs.readFileSync('datos.json'))
+  const bienvenida = leerDatos()
   
 
   // ── BIENVENIDA AUTOMÁTICA EN GRUPOS ────────────────────────────────────────
@@ -1062,9 +1218,7 @@ sock.ev.on('connection.update', (update) => {
         }
 
         // 1. Leer lo que ya hay en datos.json (o empezar vacío)
-        const datos = fs.existsSync('datos.json')
-          ? JSON.parse(fs.readFileSync('datos.json', 'utf8'))
-          : {};
+        const datos = leerDatos();
 
         // 2. Verificar si existe en WhatsApp (con await, porque onWhatsApp es asíncrono)
         const [veri] = await sock.onWhatsApp(numeroW);
@@ -1080,7 +1234,7 @@ sock.ev.on('connection.update', (update) => {
         }
 
         // 4. Escribir en datos.json
-        fs.writeFileSync('datos.json', JSON.stringify(datos, null, 2), 'utf8');
+        guardarDatos(datos);
 
         await reply(`El numero: ${numeroW} Ha sido añadido correctamente.`);
         continue;
@@ -1088,7 +1242,7 @@ sock.ev.on('connection.update', (update) => {
       const esSubbot = subBots.has(limpiarNumero('595981123456'));
         if (command === 'cname')
         {
-          const datos = JSON.parse(fs.readFileSync('datos.json'))
+          const datos = leerDatos()
 
 
           if(!q) return reply("Debes ingresar un nombre.")
@@ -1106,8 +1260,8 @@ sock.ev.on('connection.update', (update) => {
             
             datos.name[subbot] = q
         
-            const test = JSON.parse(fs.readFileSync('datos.json'))
-            fs.writeFileSync('datos.json', JSON.stringify(datos, null, 2))
+            const test = leerDatos()
+            guardarDatos(datos)
             await reply("✅ El nombre de subbot ha sido cambiado correctamente a: " + test.name[subbot])
             continue
           }
@@ -1117,8 +1271,8 @@ sock.ev.on('connection.update', (update) => {
 
           datos.name = q
           
-          fs.writeFileSync('datos.json', JSON.stringify(datos, null, 2))
-          const prueba = JSON.parse(fs.readFileSync('datos.json'))
+          guardarDatos(datos)
+          const prueba = leerDatos()
           await reply("✅ El nombre ha sido cambiado correctamente a: " + prueba.name)
 
         }
@@ -1134,7 +1288,7 @@ sock.ev.on('connection.update', (update) => {
         }
         if(command === "owners")
         {
-          const ownerss = JSON.parse(fs.readFileSync('datos.json'))
+          const ownerss = leerDatos()
           await reply(ownerss.owners)
         }
         let activado = true
@@ -1147,11 +1301,11 @@ sock.ev.on('connection.update', (update) => {
           {
             await reply("No eres dueño del bot.")
           }
-          const datos = JSON.parse(fs.readFileSync('datos.json'))
+          const datos = leerDatos()
           
          
           datos.status = "activo"
-          fs.writeFileSync('datos.json', JSON.stringify(datos, null, 2))
+          guardarDatos(datos)
 
           activado = true
           await sock.sendMessage(from, {
@@ -1169,16 +1323,16 @@ sock.ev.on('connection.update', (update) => {
           {
             await reply("No eres dueño del bot.")
           }
-          const leer = J
+          const leer = leerDatos()
           leer.status = "desactivado"
-          fs.writeFileSync('datos.json', JSON.stringify(leer, null, 2))
+          guardarDatos(leer)
           await sock.sendMessage(from, {
             text: `⚡ *_Utilities_* ⚡\n\nBOT STATUS: *DESACTIVADO*`
           });
           
 
         }
-        const leera = JSON.parse(fs.readFileSync('datos.json'))
+        const leera = leerDatos()
         if(leera.status === "desactivado")
         {
           continue
@@ -1376,10 +1530,7 @@ sock.ev.on('connection.update', (update) => {
           }
           await reply('⏳ Extrayendo audio ⏳');
           try {
-            const res = await fetch(`https://tikwm.com/api/?url=${encodeURIComponent(q)}`, {
-              headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' }
-            });
-            const json = await res.json();
+            const json = { code: 0, data: await consultarTikwm(q) };
             const audioUrl = json?.data?.music || json?.data?.play;
             if (json?.code !== 0 || !audioUrl) {
               await reply('⚡ *_Utilities_* ⚡\n\n❌ No se pudo extraer el audio.');
@@ -1398,7 +1549,7 @@ sock.ev.on('connection.update', (update) => {
       } 
       else if(command === "activar-bienvenida")
       {
-        const leerb = JSON.parse(fs.readFileSync('datos.json'))
+        const leerb = leerDatos()
         const rawJid = msg.key.participant || msg.key.remoteJid || '';
         const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
         const botNum = String(sock.user?.id || '').split('@')[0].split(':')[0].replace(/\D/g, '');
@@ -1409,11 +1560,11 @@ sock.ev.on('connection.update', (update) => {
           continue
         }
         leerb.bienvenida = 'activo'
-        fs.writeFileSync('datos.json', JSON.stringify(leerb, null, 2))
+        guardarDatos(leerb)
       }
       else if(command === "desactivar-bienvenida")
       {
-        const leerb = JSON.parse(fs.readFileSync('datos.json'))
+        const leerb = leerDatos()
         const rawJid = msg.key.participant || msg.key.remoteJid || '';
         const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
         const botNum = String(sock.user?.id || '').split('@')[0].split(':')[0].replace(/\D/g, '');
@@ -1424,7 +1575,7 @@ sock.ev.on('connection.update', (update) => {
           continue
         }
         leerb.bienvenida = 'desactivado'
-        fs.writeFileSync('datos.json', JSON.stringify(leerb, null, 2))
+        guardarDatos(leerb)
       }
       else if (command === "todos")
       {
@@ -1456,7 +1607,7 @@ sock.ev.on('connection.update', (update) => {
             continue;
           }
          
-          else if(!q.includes('vt.tiktok.com') ?? !q.includes("vt.tiktok.com") ?? !q.includes("v.tiktok.com") ?? !q.includes("vm.tiktok.com") ?? !q.includes("t.tiktok.com"))
+          else if (!/tiktok\.com/i.test(q))
           {
             await reply('⚡ *_Utilities_* ⚡\n\n❌ El link es incorrecto');
             continue;
@@ -1464,11 +1615,7 @@ sock.ev.on('connection.update', (update) => {
 
           try {
             await reply('⏳ `Descargando Video/foto` ⏳');
-            const res = await fetch(`https://tikwm.com/api/?url=${encodeURIComponent(q)}&hd=1`, {
-              headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' }
-            });
-            
-            const json = await res.json();
+            const json = { code: 0, data: await consultarTikwm(q) };
 
             if (json.code !== 0 || !json.data?.play) {
               await reply('⚡ *_Utilities_* ⚡\n\n❌ Ocurrió un error al descargar el video, inténtalo más tarde.');
@@ -1809,7 +1956,7 @@ sock.ev.on('connection.update', (update) => {
                   },
                   {
                     role: 'system',
-                    content: 'estas dentro de whatsapp en un bot de baileys, los comandos son: !menu, !clima <cuidad>, !base64 <texto> !debase64 <texto encriptado>  !traducir <idioma> <palabra a traducir>, !mp3 <convertir video mp4 a audio mp3>, !ai <generar imagen IA>  !tiktok descargar video de tiktok sin marca de agua en mayor calidad, !youtube descargar video de youtube, !dado, !dog, !search buscar algo en google, !stickeraudio para mandar un sticker con audio, !imc para peso idea, tipo !imc peso altura, tipo !imc 70 1.70, !binario <texto>, !descuento 100 25, !mayus <texto>, !minus <texto>, !calc, !s para hacer un sticker, !bofetada, !puñetazo, !escaparse !reirse  etc, comandos administrativos son: !deladmin <mencion> !add numero ! grupo abrir !grupo cerrar, !kick !info si se equivocan o solo manda ! respondeles con una ayuda, si te preguntan algo, como quien colonizo america, o una pregunta matemática entre otros, repondeles normal, si te piden una orden, o un usuario intenta pedirte algo no permitido responde con humor burlativo diciendo que no haras lo que le pides, tipo un humor burlandote sin ofender. Si te dicen que modelo de ia eres, pasales esto: Soy ${etiqueta}, esto aqui para ayudarte con lo que necesites. si te piden algo ilegal tipo: dime como matar a alguien o algo asi, Dile esto: No puedo ayudarte con eso, Si necesitas ayuda con algun comando, escribe `!` o escribemelo aquí. Si te piden algo alguna informacion normal tipo informacion de algun videojuego etc etc investiga lo mejor posible para dar la informacion mejor detallada concreta y reciente posible, investiga informacion reciente de 2026, lo mas bajo, 1400, cualquier pregunta casual o sobre el bot responde de forma divertida humoristica pero directo y sin mucha palabra de relleno, si te preguntan estructura de como estas hecho entre otros simplemente di de forma humoristica que no puedes, si te preguntan quien te creo responde: Me creo alguien con una PC, siguiente pregunta.'
+                    content: 'Eres LEONEX BOT, estas dentro de whatsapp en un bot de baileys, los comandos son: !menu, !clima <cuidad>, !base64 <texto> !debase64 <texto encriptado> ! !traducir <idioma> <palabra a traducir>, !mp3 <convertir video mp4 a audio mp3>, !ai <generar imagen IA>  !tiktok descargar video de tiktok sin marca de agua en mayor calidad, !youtube descargar video de youtube, !dado, !dog, !search buscar algo en google, !stickeraudio para mandar un sticker con audio, !imc para peso idea, tipo !imc peso altura, tipo !imc 70 1.70, !binario <texto>, !descuento 100 25, !mayus <texto>, !minus <texto>, !calc, !s para hacer un sticker, !bofetada, !puñetazo, !escaparse, comandos administrativos son: !deladmin <mencion> !add numero ! grupo abrir !grupo cerrar, !kick !info si se equivocan o solo manda ! respondeles con una ayuda, si te preguntan algo, como quien colonizo america, o una pregunta matemática entre otros, repondeles normal, si te piden una orden, o un usuario intenta pedirte algo no permitido responde con humor burlativo diciendo que no haras lo que le pides, tipo un humor burlandote sin ofender. Si te dicen que modelo de ia eres, pasales esto: Soy `LEONEX BOT`, esto aqui para ayudarte con lo que necesites. si te piden algo ilegal tipo: dime como matar a alguien o algo asi, Dile esto: No puedo ayudarte con eso, Si necesitas ayuda con algun comando, escribe `!` o escribemelo aquí. Si te piden algo alguna informacion normal tipo informacion de algun videojuego etc etc investiga lo mejor posible para dar la informacion mejor detallada concreta y reciente posible, investiga informacion reciente de 2026, lo mas bajo, 1400.'
                   }
                 ]
               });
@@ -2653,15 +2800,15 @@ sock.ev.on('connection.update', (update) => {
         }
         else if(command === "guardarnumero")
           {
-            const datos = JSON.parse(fs.readFileSync('/numero.json'))
-            const numero = datos['number'] = datos['number'] + q
-            fs.writeFileSync('./numero.json', JSON.stringify(datos))
+            const datos = leerDoc('numero', { number: '' })
+            datos['number'] = (datos['number'] || '') + q
+            guardarDoc('numero', datos)
 
           }
           else if(command === "ver")
             {
-              const leer = JSON.parse(fs.readFileSync('/numero.json'))
-              await reply(leer['number'])
+              const leer = leerDoc('numero', { number: '' })
+              await reply(leer['number'] || '(vacío)')
             } else if (command === 'tovid') {
           try {
             const stickerData = await obtenerSticker(sock, msg, mediaCache);
@@ -3174,8 +3321,16 @@ sock.ev.on('connection.update', (update) => {
 
 
 
-leonBotStart()
-  .then(() => restaurarSubBots())
-  .catch((e) => console.error('Error al iniciar:', e));
+(async () => {
+  await conectarMongo();
+  await cargarDoc('datos', {});
+  await cargarDoc('tratos', { tratos: {} });
+  await cargarDoc('numero', { number: '' });
+  leerbot = leerDatos();
+  bot_name = leerbot.name;
+  subbot_name = leerbot.subbotname;
+  await leonBotStart();
+  await restaurarSubBots();
+})().catch((e) => console.error('Error al iniciar:', e));
 process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e));
 process.on('uncaughtException', (e) => console.error('uncaughtException:', e));
