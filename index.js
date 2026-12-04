@@ -309,6 +309,129 @@ async function consultarTikwm(url) {
   throw ultimoError;
 }
 
+// ── Descarga de TikTok con varios proveedores (si uno falla pasa al siguiente) ──
+const UA_NAV = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+const MAX_TT_BYTES = 80 * 1024 * 1024;
+
+async function descargarBuffer(url, headers = {}) {
+  const res = await fetch(url, {
+    headers: { 'User-Agent': UA_NAV, ...headers },
+    redirect: 'follow',
+    signal: AbortSignal.timeout(60000)
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status} al descargar`);
+  if (Number(res.headers.get('content-length') || 0) > MAX_TT_BYTES) throw new Error('Archivo demasiado grande');
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > MAX_TT_BYTES) throw new Error('Archivo demasiado grande');
+  if (buf.length < 1000) throw new Error('Descarga vacía');
+  return buf;
+}
+
+// Proveedor 1: Tikwm
+async function ttDesdeTikwm(url) {
+  const d = await consultarTikwm(url);
+  const r = {
+    title: d.title,
+    author: { nickname: d.author?.nickname, unique_id: d.author?.unique_id },
+    share_count: d.share_count, comment_count: d.comment_count, download_count: d.download_count,
+    region: d.region, images: [], videoBuffer: null
+  };
+  if (Array.isArray(d.images) && d.images.length) {
+    r.images = await Promise.all(d.images.map((u) => descargarBuffer(u).catch(() => ({ url: u }))));
+    return r;
+  }
+  let ultimo = new Error('Tikwm no devolvió video');
+  for (const u of [d.play, d.hdplay].filter(Boolean)) {
+    try { r.videoBuffer = await descargarBuffer(u); return r; } catch (e) { ultimo = e; }
+  }
+  throw ultimo;
+}
+
+// Proveedor 2: la propia página de TikTok (datos embebidos), como hace yt-dlp
+function parsearPaginaTikTok(html) {
+  const m = html.match(/<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/);
+  if (!m) throw new Error('la página no trae datos (posible bloqueo o captcha)');
+  const det = JSON.parse(m[1])?.__DEFAULT_SCOPE__?.['webapp.video-detail'];
+  const item = det?.itemInfo?.itemStruct;
+  if (!item) throw new Error(`sin datos del video (statusCode ${det?.statusCode ?? 'n/a'}${det?.statusMsg ? ' ' + det.statusMsg : ''})`);
+  const v = item.video || {};
+  const autor = typeof item.author === 'object' && item.author ? item.author : { uniqueId: item.author };
+  return {
+    title: item.desc,
+    author: { nickname: autor.nickname, unique_id: autor.uniqueId },
+    share_count: item.stats?.shareCount ?? 0,
+    comment_count: item.stats?.commentCount ?? 0,
+    download_count: item.stats?.collectCount ?? 0,
+    region: item.locationCreated || 'Desconocido',
+    fotos: (item.imagePost?.images || []).map((i) => i?.imageURL?.urlList?.[0]).filter(Boolean),
+    videoUrl: v.playAddr || v.downloadAddr || v.bitrateInfo?.find((b) => b?.PlayAddr?.UrlList?.[0])?.PlayAddr?.UrlList?.[0] || null
+  };
+}
+const cookiesDe = (res) => (res.headers.getSetCookie?.() || []).map((c) => c.split(';')[0]).join('; ');
+
+async function ttDirecto(url) {
+  const hdr = { 'User-Agent': UA_NAV, 'Accept-Language': 'en-US,en;q=0.9', Accept: 'text/html,application/xhtml+xml' };
+  const pedir = (u) => fetch(u, { headers: hdr, redirect: 'follow', signal: AbortSignal.timeout(30000) });
+  let res = await pedir(url);
+  let cookies = cookiesDe(res);
+  let info;
+  try { info = parsearPaginaTikTok(await res.text()); }
+  catch (e) {
+    const id = (res.url.match(/\/(?:video|photo)\/(\d+)/) || [])[1];
+    if (!id) throw e;
+    res = await pedir(`https://www.tiktok.com/@_/video/${id}`);
+    cookies = cookiesDe(res);
+    info = parsearPaginaTikTok(await res.text());
+  }
+  const dl = { Referer: 'https://www.tiktok.com/', Cookie: cookies };
+  const r = { ...info, images: [], videoBuffer: null };
+  delete r.fotos; delete r.videoUrl;
+  if (info.fotos.length) {
+    r.images = await Promise.all(info.fotos.map((u) => descargarBuffer(u, dl).catch(() => ({ url: u }))));
+    return r;
+  }
+  if (!info.videoUrl) throw new Error('la página no trae la URL del video');
+  r.videoBuffer = await descargarBuffer(info.videoUrl, dl);
+  return r;
+}
+
+// Proveedor 3: yt-dlp (solo si está instalado en el servidor)
+async function ttYtDlp(url) {
+  const archivo = path.join(os.tmpdir(), `tt_${Date.now()}_${Math.random().toString(36).slice(2)}.mp4`);
+  try {
+    const { stdout } = await execFileAsync(
+      'yt-dlp',
+      ['--no-playlist', '--no-simulate', '--dump-json', '-f', 'b[ext=mp4]/b', '-o', archivo, url],
+      { maxBuffer: 20 * 1024 * 1024, timeout: 120000 }
+    );
+    const j = JSON.parse(stdout.trim().split('\n')[0]);
+    return {
+      title: j.title || j.description,
+      author: { nickname: j.uploader || j.creator, unique_id: j.uploader_id },
+      share_count: j.repost_count ?? 0, comment_count: j.comment_count ?? 0, download_count: 0,
+      region: 'Desconocido', images: [], videoBuffer: await fsp.readFile(archivo)
+    };
+  } finally {
+    try { fs.rmSync(archivo, { force: true }); } catch {}
+  }
+}
+
+async function obtenerTikTok(url) {
+  const errores = [];
+  for (const [nombre, fn] of [['tikwm', ttDesdeTikwm], ['tiktok directo', ttDirecto], ['yt-dlp', ttYtDlp]]) {
+    try {
+      const r = await fn(url);
+      if (!r.images.length && !r.videoBuffer) throw new Error('sin contenido');
+      console.log(`[tiktok] OK con ${nombre}`);
+      return r;
+    } catch (e) {
+      errores.push(`${nombre}: ${e.message}`);
+      console.error(`[tiktok] ${nombre} falló: ${e.message}`);
+    }
+  }
+  throw new Error('Todos los proveedores fallaron → ' + errores.join(' | '));
+}
+
 // ── Conversión de video MP4 para TikTok ──────────────────────────────────────
 function convertirVideo(buffer) {
   return new Promise((resolve, reject) => {
@@ -607,6 +730,68 @@ async function webpAImagen(webpBuffer, formato = 'png') {
       ...(fmt === 'jpg' ? ['-q:v', '3'] : []), salida], 30000);
     return fsp.readFile(salida);
   });
+}
+
+// ── Agrega el EXIF del sticker (nombre del pack) a un WebP, garantizando un contenedor válido ──
+// ffmpeg devuelve a veces un WebP "simple" (solo 'VP8 ' / 'VP8L', p. ej. imágenes cuadradas y opacas).
+// Un EXIF pegado a ese formato NO es un WebP válido y WhatsApp rechaza el sticker. Se arma el VP8X
+// (con la bandera EXIF) cuando falta. Si algo falla, se devuelve el WebP original sin tocar.
+function ponerExifWebp(webp, exif) {
+  try {
+    if (webp.length < 20 || webp.toString('ascii', 0, 4) !== 'RIFF' || webp.toString('ascii', 8, 12) !== 'WEBP') {
+      throw new Error('no es un WebP');
+    }
+    const chunks = [];
+    for (let i = 12; i + 8 <= webp.length; ) {
+      const tag = webp.toString('ascii', i, i + 4);
+      const len = webp.readUInt32LE(i + 4);
+      if (i + 8 + len > webp.length) break;
+      if (tag !== 'EXIF') chunks.push({ tag, data: webp.subarray(i + 8, i + 8 + len) });
+      i += 8 + len + (len % 2);
+    }
+    let vp8x = chunks.find((c) => c.tag === 'VP8X');
+    if (!vp8x) {
+      const img = chunks.find((c) => c.tag === 'VP8 ' || c.tag === 'VP8L');
+      if (!img) throw new Error('WebP sin imagen');
+      let w, h, alfa = false;
+      if (img.tag === 'VP8 ') {
+        w = img.data.readUInt16LE(6) & 0x3fff;
+        h = img.data.readUInt16LE(8) & 0x3fff;
+      } else {
+        const b = img.data.readUInt32LE(1);
+        w = (b & 0x3fff) + 1;
+        h = ((b >>> 14) & 0x3fff) + 1;
+        alfa = ((b >>> 28) & 1) === 1;
+      }
+      const data = Buffer.alloc(10);
+      data[0] = alfa ? 0x10 : 0;
+      data.writeUIntLE(w - 1, 4, 3);
+      data.writeUIntLE(h - 1, 7, 3);
+      vp8x = { tag: 'VP8X', data };
+      chunks.unshift(vp8x);
+    }
+    vp8x.data = Buffer.from(vp8x.data);
+    vp8x.data[0] |= 0x08; // bandera EXIF
+    chunks.push({ tag: 'EXIF', data: exif });
+
+    const partes = [];
+    for (const c of chunks) {
+      const cab = Buffer.alloc(8);
+      cab.write(c.tag, 0, 'ascii');
+      cab.writeUInt32LE(c.data.length, 4);
+      partes.push(cab, c.data);
+      if (c.data.length % 2) partes.push(Buffer.alloc(1));
+    }
+    const cuerpo = Buffer.concat(partes);
+    const cabecera = Buffer.alloc(12);
+    cabecera.write('RIFF');
+    cabecera.writeUInt32LE(4 + cuerpo.length, 4);
+    cabecera.write('WEBP', 8);
+    return Buffer.concat([cabecera, cuerpo]);
+  } catch (e) {
+    console.error('[sticker] no se pudo agregar el EXIF, se envía sin metadatos:', e.message);
+    return webp;
+  }
 }
 
 async function crearStickerWebp(buffer, esVideo) {
@@ -917,26 +1102,7 @@ async function comandoSaudio({ sock, msg, from, reply }) {
       Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, metaJson.length & 255, (metaJson.length >> 8) & 255, (metaJson.length >> 16) & 255, (metaJson.length >> 24) & 255, 0x16, 0x00, 0x00, 0x00]),
       metaJson
     ]);
-    const chunks = [];
-    for (let i = 12; i + 8 <= buf.length; ) {
-      const tag = buf.toString('ascii', i, i + 4);
-      const len = buf.readUInt32LE(i + 4);
-      const end = i + 8 + len + (len % 2);
-      if (end > buf.length) break;
-      if (tag !== 'EXIF') chunks.push(buf.subarray(i, end));
-      i = end;
-    }
-    const exifChunk = Buffer.alloc(8 + exif.length + (exif.length % 2));
-    exifChunk.write('EXIF');
-    exifChunk.writeUInt32LE(exif.length, 4);
-    exif.copy(exifChunk, 8);
-    chunks.push(exifChunk);
-    const body = Buffer.concat(chunks);
-    const head = Buffer.alloc(12);
-    head.write('RIFF');
-    head.writeUInt32LE(4 + body.length, 4);
-    head.write('WEBP', 8);
-    return Buffer.concat([head, body]);
+    return ponerExifWebp(buf, exif);
   };
 
   try {
@@ -1614,60 +1780,33 @@ sock.ev.on('connection.update', (update) => {
           }
           try {
             await reply('⏳ `Descargando Video/foto` ⏳');
-            const res = await fetch(`https://tikwm.com/api/?url=${encodeURIComponent(q)}&hd=1`, {
-              headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' }
-            });
-            if (!res.ok) throw new Error('Error consultando Tikwm');
-            const json = await res.json();
+            const enlace = (q.match(/https?:\/\/\S+/) || [q])[0].trim();
+            const tt = await obtenerTikTok(enlace);
 
-            if (json.code !== 0 || !json.data?.play) {
-              await reply('⚡ *_Utilities_* ⚡\n\n❌ Ocurrió un error al descargar el video, inténtalo más tarde.');
-              continue;
-            }
-
-          try {
-            await reply('⏳ `Descargando Video/foto` ⏳');
-            const json = { code: 0, data: await consultarTikwm(q) };
-
-            if (json.code !== 0 || !json.data?.play) {
-              await reply('⚡ *_Utilities_* ⚡\n\n❌ Ocurrió un error al descargar el video, inténtalo más tarde.');
-              continue;
-            }
-
-            const ttData = json.data;
-
-            if (Array.isArray(ttData?.images) && ttData.images.length > 0) {
-              
-
-              for (let i = 0; i < ttData.images.length; i++) {
+            // Publicación de fotos
+            if (tt.images.length > 0) {
+              for (let i = 0; i < tt.images.length; i++) {
                 await sock.sendMessage(
                   from,
                   {
-                    image: { url: ttData.images[i] },
-                    caption: i === 0 ? `📌 *Autor:* @${ttData.author?.unique_id || 'tiktok'} (${ttData.images.length} imágenes)*\n*Título:* ${ttData.title || 'Sin título'}` : undefined
+                    image: tt.images[i],
+                    caption: i === 0 ? `📌 *Autor:* @${tt.author?.unique_id || 'tiktok'} (${tt.images.length} imágenes)\n*Título:* ${tt.title || 'Sin título'}` : undefined
                   },
                   { quoted: msg }
                 );
               }
-
-
-            }             
+              continue;
+            }
 
             const {
-              play: videoUrl,
               title = 'Sin título',
               share_count: share = 0,
               comment_count: comments = 0,
               download_count: download = 0,
-              author,
               region: pais = 'Desconocido'
-            } = json.data;
-            const creador = author?.nickname || 'Desconocido';
-
-            const vid = await fetch(videoUrl);
-            if (!vid.ok) throw new Error('No se pudo descargar el video');
-            const original = Buffer.from(await vid.arrayBuffer());
-            const convertido = await convertirVideo(original);
+            } = tt;
+            const creador = tt.author?.nickname || 'Desconocido';
+            const convertido = await convertirVideo(tt.videoBuffer);
 
             await sock.sendMessage(from, {
               video: convertido,
@@ -2355,7 +2494,8 @@ sock.ev.on('connection.update', (update) => {
           const cacheado = quoted ? mediaCache.get(ctx.stanzaId) : null;
           const targetMsg = quoted || contenido;
 
-          const tipo = ['imageMessage', 'videoMessage'].find((key) => targetMsg?.[key]);
+          const tipo = ['imageMessage', 'videoMessage'].find((key) => targetMsg?.[key])
+            || (/^image\//i.test(targetMsg?.documentMessage?.mimetype || '') ? 'documentMessage' : null);
           if (!tipo) {
             await reply('⚡ *_Utilities_* ⚡\n\n❌ Envía una imagen o video, o responde a uno con !s');
             continue;
@@ -2442,27 +2582,7 @@ sock.ev.on('connection.update', (update) => {
               Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, metaJson.length & 255, (metaJson.length >> 8) & 255, (metaJson.length >> 16) & 255, (metaJson.length >> 24) & 255, 0x16, 0x00, 0x00, 0x00]),
               metaJson
             ]);
-            const chunks = [];
-            for (let i = 12; i + 8 <= sticker.length; ) {
-              const tag = sticker.toString('ascii', i, i + 4);
-              const len = sticker.readUInt32LE(i + 4);
-              const end = i + 8 + len + (len % 2);
-              if (end > sticker.length) break;
-              if (tag !== 'EXIF') chunks.push(sticker.subarray(i, end));
-              i = end;
-            }
-            const exifChunk = Buffer.alloc(8 + exif.length + (exif.length % 2));
-            exifChunk.write('EXIF');
-            exifChunk.writeUInt32LE(exif.length, 4);
-            exif.copy(exifChunk, 8);
-            chunks.push(exifChunk);
-            const body = Buffer.concat(chunks);
-            const head = Buffer.alloc(12);
-            head.write('RIFF');
-            head.writeUInt32LE(4 + body.length, 4);
-            head.write('WEBP', 8);
-
-            await sock.sendMessage(from, { sticker: Buffer.concat([head, body]) }, { quoted: msg });
+            await sock.sendMessage(from, { sticker: ponerExifWebp(sticker, exif) }, { quoted: msg });
           } catch (err) {
             console.error('ERROR STICKER:', err);
             await reply('⚡ *_Utilities_* ⚡\n\n❌ Error creando el sticker.');
