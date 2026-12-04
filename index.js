@@ -1890,9 +1890,11 @@ if (command === 'setmenu' || command === 'resetmenu') {
             }
           }
          } else if (command === 'joke-en' || command === 'joke-es') {
-  const lista = command === 'joke-en' ? CHISTES.en : CHISTES.es;
-  const [pregunta, respuesta] = lista[Math.floor(Math.random() * lista.length)].split('|');
-  await reply(`⚡ *_GAMES_* ⚡\n\n\`${pregunta}\`\n\n\`${respuesta}\``); else if (command === 'joke-es') {
+              const lista = command === 'joke-en' ? CHISTES.en : CHISTES.es;
+              const [pregunta, respuesta] = lista[Math.floor(Math.random() * lista.length)].split('|');
+              await reply(`⚡ *_GAMES_* ⚡\n\n\`${pregunta}\`\n\n\`${respuesta}\``);
+          }
+          else if (command === 'joke-es') {
           const res = await fetch('https://v2.jokeapi.dev/joke/Any?lang=es');
           const json = await res.json();
           if (!json.setup || !json.delivery) {
