@@ -1,4 +1,3 @@
-const extras = require('./extras.js')
 const express = require('express')
 const app = express()
 const CHISTES = require('./chistes.js')
@@ -140,6 +139,9 @@ const guardarDatos = (d) => guardarDoc('datos', d);
 const leer = () => leerDoc('tratos', { tratos: {} });          // tratos (antes DB.js / nedb)
 const guardar = (db) => guardarDoc('tratos', db);
 
+// ── Módulo de extras (economía, tienda, ahorcado, antilink, noticias, tts, recordatorios) ──
+const extras = require('./extras.js')({ leerDoc, guardarDoc, numDe, OWNER_NUM, PREFIX });
+
 // ── Ajustes por bot (principal o cada subbot) + interruptor GLOBAL ───────────
 // datos.globalOff        -> true = TODOS los bots apagados (anti-spam)
 // datos.bots[botId]      -> { activo, bienvenida } propios de cada bot
@@ -262,6 +264,7 @@ async function apagarLimpio(senal) {
   if (apagando) return;
   apagando = true;
   console.log(`${senal}: guardando datos pendientes antes de salir...`);
+  try { extras.flush(); } catch (e) { console.error('[extras.flush]', e.message); }
   const pendientes = [...sesionesAuth.values()].map((x) => x.flush()).concat(Object.values(colaDocs));
   await Promise.race([Promise.allSettled(pendientes), new Promise((r) => setTimeout(r, 8000))]);
   process.exit(0);
@@ -1246,6 +1249,7 @@ async function leonBotStart(opts = {}) {
   });
 
   if (esSub) subBots.set(numero, { sock });
+  extras.registrarBot(botId, sock); // para los recordatorios
 
   sock.ev.on('creds.update', saveCreds);
 
@@ -1419,6 +1423,12 @@ async function leonBotStart(opts = {}) {
           contenido.videoMessage?.caption ||
           '';
 
+        // Extras: antilink + XP por mensaje (corre con CADA texto, antes del filtro de prefijo)
+        if (texto) {
+          const aj0 = getAjustes(botId);
+          if (!aj0.globalOff && aj0.activo && await extras.alMensaje({ sock, msg, from, texto })) continue;
+        }
+
         if (!texto ) continue;
         if(!texto.startsWith(PREFIX)) continue
 
@@ -1482,32 +1492,6 @@ if (command === 'setmenu' || command === 'resetmenu') {
   }
   continue;
 }
-      if(command === "antilink-activate")
-      {
-        
-        const senderJid = msg.key.participant || msg.key.remoteJid
-        if (!from.endsWith('@g.us')) return reply('ℹ️ Solo en grupos.');
-        const check = await verificarPermisosGrupo(sock, from, senderJid);
-        if(!check.ok)
-        {
-          reply("ℹ️ Solo los administradores pueden utilizar este comando.")
-          continue
-        }
-        const docc = leerDoc('antiLink', {activo: ''})
-        docc['antiLink'] = (docc['activo'] || '') + 'si'
-        guardarDoc('antiLink', docc)
-         
-
-        await reply("Anti Link activado")
-      }
-      if(q.includes("https://") || q.includes('.com'))
-      {
-        const antiGet = leerDoc('antiLink', {activo: ''})
-        if((antiGet['activo'] || '' === 'si'))
-        {
-          return reply("No puedes mandar links.")
-        }
-      }
         // Apagado/encendido SOLO de este bot (principal o subbot)
         if (command === 'activarbot' || command === 'desactivarbot') {
           if (!esOwner) { await reply('No eres dueño del bot.'); continue; }
@@ -1520,6 +1504,9 @@ if (command === 'setmenu' || command === 'resetmenu') {
         // Compuerta: si está apagado (global o este bot) ignora todo lo demás
         const ajustes = getAjustes(botId);
         if (ajustes.globalOff || !ajustes.activo) continue;
+
+        // Extras: economía, tienda, ahorcado, antilink, noticias, tts, recordatorios
+        if (await extras.comando({ sock, msg, from, command, args, q, reply, contenido, esOwner, esOwnerGlobal, botId })) continue;
 
         if (command === 'setownerbot') {
           if (!esOwnerGlobal) {
@@ -2003,6 +1990,21 @@ if (command === 'setmenu' || command === 'resetmenu') {
             seccion('🤖  𝗜𝗔', [
               '*!asistente* <pregunta>',
               '*!image* / *!imagen* <descripción> (generar imagen)'
+            ]) +
+            seccion('💰  𝗘𝗖𝗢𝗡𝗢𝗠𝗜́𝗔 𝗬 𝗘𝗫𝗧𝗥𝗔𝗦', [
+              '*!balance* / *!daily* / *!trabajar* / *!crimen*',
+              '*!apostar* <n|all> / *!slots* <n|all>',
+              '*!depositar* / *!retirar* <n|all>',
+              '*!transferir* <@usuario> <n>',
+              '*!robar* <@usuario>',
+              '*!tienda* / *!comprar* / *!vender* / *!inventario* / *!usar*',
+              '*!top* / *!perfil*',
+              '*!ahorcado* [letra o palabra] / *!rendirse*',
+              '*!antilink* on | kick | off (admins)',
+              '*!noticias* [tema]',
+              '*!tts* [idioma] <texto>',
+              '*!recordar* <10m | 1h30m> <texto>',
+              '*!recordatorios* / *!borrarrecordatorio* <número>'
             ]) +
             seccion('⬇️  𝗗𝗘𝗦𝗖𝗔𝗥𝗚𝗔𝗦', [
               '*!tiktok* <link>',
@@ -3522,6 +3524,9 @@ try {
   await cargarDoc('tratos', { tratos: {} });
   await cargarDoc('numero', { number: '' });
   await cargarDoc('menumedia', {});
+  await cargarDoc('economia', { users: {} });   // extras: economía
+  await cargarDoc('extras', {});                // extras: antilink por grupo + recordatorios
+  extras.iniciar();
   leerbot = leerDatos();
   bot_name = leerbot.name;
   subbot_name = leerbot.subbotname;
