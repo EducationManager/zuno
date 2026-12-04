@@ -22,7 +22,10 @@ if (process.env.RENDER_EXTERNAL_URL) {
   setInterval(() => fetch(process.env.RENDER_EXTERNAL_URL).catch(() => {}), 10 * 60 * 1000);
 }
 
-
+async function getDB()
+{
+  let res = await fetch(`https://api.jsonbin.io/v3/b/${process.env.JSONBIN_ID}/lastest`)
+}
 
 const ffmpeg = require('fluent-ffmpeg');
 const ffmpegPath = require('ffmpeg-static');
@@ -1166,7 +1169,7 @@ sock.ev.on('connection.update', (update) => {
           {
             await reply("No eres dueño del bot.")
           }
-          const leer = JSON.parse(fs.readFileSync('datos.json'))
+          const leer = J
           leer.status = "desactivado"
           fs.writeFileSync('datos.json', JSON.stringify(leer, null, 2))
           await sock.sendMessage(from, {
@@ -1464,7 +1467,7 @@ sock.ev.on('connection.update', (update) => {
             const res = await fetch(`https://tikwm.com/api/?url=${encodeURIComponent(q)}&hd=1`, {
               headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' }
             });
-            if (!res.ok) throw new Error('Error consultando Tikwm');
+            
             const json = await res.json();
 
             if (json.code !== 0 || !json.data?.play) {
