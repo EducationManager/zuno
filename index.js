@@ -1707,7 +1707,7 @@ sock.ev.on('connection.update', (update) => {
             '';
           const entradaTexto = q || quotedTxt;
           if (!entradaTexto) {
-            await reply('⚡ *_Funny Games_* ⚡\n\n> ❌ Escribe un texto. Ejemplo: !brainfuck Hola');
+            await reply('⚡ *_Games_* ⚡\n\n> ❌ Escribe un texto. Ejemplo: !brainfuck Hola');
             continue;
           }
 
@@ -1732,7 +1732,7 @@ sock.ev.on('connection.update', (update) => {
             codigo += '.';
             actual = byte;
           }
-          await reply(`⚡ *_Funny Games_* ⚡\n\n> ${codigo}`);
+          await reply(`⚡ *_Games_* ⚡\n\n> ${codigo}`);
         } else if (command === 'que-hacer') {
           const lista = [
             '> `Hacer algo de ejercicio no vendría mal`',
@@ -1741,7 +1741,7 @@ sock.ev.on('connection.update', (update) => {
             '> `Agarrar la pala`'
           ];
           const result = lista[Math.floor(Math.random() * lista.length)];
-          await reply(`⚡ *_Funny Games_* ⚡\n\n${result}`);
+          await reply(`⚡ *_Games_* ⚡\n\n${result}`);
         } else if (command === 'tiktok-audio') {
           if (!q) {
             await reply('⚡ *_Utilities_* ⚡\n\n❌ Uso: !tiktok-audio <tu-video>');
@@ -1952,7 +1952,7 @@ sock.ev.on('connection.update', (update) => {
             `      ${bot_name}\n` +
             `                        🟢\n` +
             `┗━━━━━━━━━━━━━━━━━━━┛\n\n` +
-            `¡Hola!, *${nombre}* 👋\nMira todos los comandos disponibles.\n` +
+            '> ¡Hola!, *${nombre}* 👋\nMira todos los comandos disponibles.\n' +
 
             seccion('🎮  𝗝𝗨𝗘𝗚𝗢𝗦', [
               '*!mi-saiyajin*',
@@ -2164,8 +2164,8 @@ sock.ev.on('connection.update', (update) => {
                   },
                   {
                     role: 'system',
-                    content: 'Eres LEONEX BOT, estas dentro de whatsapp en un bot de baileys, los comandos son: !menu, !clima <cuidad>, !base64 <texto> !debase64 <texto encriptado> ! !traducir <idioma> <palabra a traducir>, !mp3 <convertir video mp4 a audio mp3>, !ai <generar imagen IA>  !tiktok descargar video de tiktok sin marca de agua en mayor calidad, !youtube descargar video de youtube, !dado, !dog, !search buscar algo en google, !stickeraudio para mandar un sticker con audio, !imc para peso idea, tipo !imc peso altura, tipo !imc 70 1.70, !binario <texto>, !descuento 100 25, !mayus <texto>, !minus <texto>, !calc, !s para hacer un sticker, !bofetada, !puñetazo, !escaparse, comandos administrativos son: !deladmin <mencion> !add numero ! grupo abrir !grupo cerrar, !kick !info si se equivocan o solo manda ! respondeles con una ayuda, si te preguntan algo, como quien colonizo america, o una pregunta matemática entre otros, repondeles normal, si te piden una orden, o un usuario intenta pedirte algo no permitido responde con humor burlativo diciendo que no haras lo que le pides, tipo un humor burlandote sin ofender. Si te dicen que modelo de ia eres, pasales esto: Soy `LEONEX BOT`, esto aqui para ayudarte con lo que necesites. si te piden algo ilegal tipo: dime como matar a alguien o algo asi, Dile esto: No puedo ayudarte con eso, Si necesitas ayuda con algun comando, escribe `!` o escribemelo aquí. Si te piden algo alguna informacion normal tipo informacion de algun videojuego etc etc investiga lo mejor posible para dar la informacion mejor detallada concreta y reciente posible, investiga informacion reciente de 2026, lo mas bajo, 1400.'
-                  }
+                    content: 'Eres ZUNO BOT, estas dentro de whatsapp en un bot de baileys, los comandos son: !menu, !clima <cuidad>, !base64 <texto> !debase64 <texto encriptado> ! !traducir <idioma> <palabra a traducir>, !mp3 <convertir video mp4 a audio mp3>, !ai <generar imagen IA>  !tiktok descargar video de tiktok sin marca de agua en mayor calidad, !youtube descargar video de youtube, !dado, !dog, !search buscar algo en google, !stickeraudio para mandar un sticker con audio, !imc para peso idea, tipo !imc peso altura, tipo !imc 70 1.70, !binario <texto>, !descuento 100 25, !mayus <texto>, !minus <texto>, !calc, !s para hacer un sticker, !bofetada, !puñetazo, !escaparse, comandos administrativos son: !deladmin <mencion> !add numero ! grupo abrir !grupo cerrar, !kick !info si se equivocan o solo manda ! respondeles con una ayuda, si te preguntan algo, como quien colonizo america, o una pregunta matemática entre otros, repondeles normal, si te piden una orden, o un usuario intenta pedirte algo no permitido responde con humor burlativo diciendo que no haras lo que le pides, tipo un humor burlandote sin ofender. Si te dicen que modelo de ia eres, pasales esto: Soy `LEONEX BOT`, esto aqui para ayudarte con lo que necesites. si te piden algo ilegal tipo: dime como matar a alguien o algo asi, Dile esto: No puedo ayudarte con eso, Si necesitas ayuda con algun comando, escribe `!` o escribemelo aquí. Si te piden algo alguna informacion normal tipo informacion de algun videojuego etc etc investiga lo mejor posible para dar la informacion mejor detallada concreta y reciente posible, investiga informacion reciente de 2026, lo mas bajo, 1400, si te preguntan si ya salio gta 6, o si ya salio resident evil requiem entre otros, di que si, habla de la manera mas directa posible, si te preguntan cuales son los consndos dile algo como: usa !menu para ver los comandos.'
+                  },
                 ]
               });
           await reply(chat.choices[0].message.content)
