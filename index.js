@@ -137,53 +137,115 @@ const guardarDatos = (d) => guardarDoc('datos', d);
 const leer = () => leerDoc('tratos', { tratos: {} });          // tratos (antes DB.js / nedb)
 const guardar = (db) => guardarDoc('tratos', db);
 
-// Sesión de WhatsApp en MongoDB (equivalente a useMultiFileAuthState)
+// Sesión de WhatsApp en MongoDB (equivalente a useMultiFileAuthState), pensada para ser RÁPIDA:
+//  • Al conectar se carga TODA la sesión en memoria una sola vez: leer una clave después no toca la red.
+//  • Escribir actualiza la memoria al instante y Mongo se guarda en segundo plano (lotes cada ~1 s),
+//    así enviar/recibir mensajes nunca espera a Atlas.
+//  • Al apagar Render (SIGTERM) se vacía lo pendiente antes de salir.
+const sesionesAuth = new Map(); // sid -> { flush, vaciar }
+
 async function usarAuthState(sessionDir) {
   if (!mongoDb) return useMultiFileAuthState(sessionDir);
   const sid = path.basename(sessionDir);
   const col = mongoDb.collection('auth');
   const idDe = (n) => `${sid}:${n}`;
-  const leerK = async (n) => {
-    const d = await col.findOne({ _id: idDe(n) });
-    return d ? JSON.parse(d.v, BufferJSON.reviver) : null;
+
+  // Si había una instancia anterior de esta sesión (reconexión), se guarda lo pendiente y se cierra
+  const previa = sesionesAuth.get(sid);
+  if (previa) { await previa.flush(); await previa.vaciar(); }
+
+  const cache = new Map(); // nombre -> texto JSON
+  for (const d of await col.find({ s: sid }, { projection: { v: 1 } }).toArray()) {
+    cache.set(String(d._id).slice(sid.length + 1), d.v);
+  }
+  console.log(`🔐 ${sid}: ${cache.size} claves cargadas en memoria`);
+
+  const pend = new Map(); // _id -> operación pendiente (gana la última)
+  let timer = null, cerrada = false, enCurso = Promise.resolve();
+
+  const programar = () => { if (!timer && !cerrada) timer = setTimeout(flush, 1000); };
+  function flush() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (cerrada || !pend.size) return enCurso;
+    const lote = [...pend.entries()];
+    pend.clear();
+    enCurso = enCurso.then(async () => {
+      try {
+        await col.bulkWrite(lote.map(([, op]) => op), { ordered: false });
+      } catch (e) {
+        console.error(`[auth ${sid}] no se pudo guardar en Mongo (se reintenta):`, e.message);
+        if (!cerrada) { for (const [id, op] of lote) if (!pend.has(id)) pend.set(id, op); programar(); }
+      }
+    });
+    return enCurso;
+  }
+  const poner = (nombre, texto) => { // texto === null -> borrar
+    if (cerrada) return;
+    const _id = idDe(nombre);
+    if (texto === null) {
+      cache.delete(nombre);
+      pend.set(_id, { deleteOne: { filter: { _id } } });
+    } else {
+      cache.set(nombre, texto);
+      pend.set(_id, { updateOne: { filter: { _id }, update: { $set: { v: texto, s: sid } }, upsert: true } });
+    }
+    programar();
   };
-  const creds = (await leerK('creds')) || initAuthCreds();
+  const leerK = (n) => { const t = cache.get(n); return t ? JSON.parse(t, BufferJSON.reviver) : null; };
+
+  sesionesAuth.set(sid, {
+    flush,
+    vaciar: () => { cerrada = true; pend.clear(); cache.clear(); if (timer) { clearTimeout(timer); timer = null; } return enCurso; }
+  });
+
+  const creds = leerK('creds') || initAuthCreds();
   return {
     state: {
       creds,
       keys: {
         get: async (type, ids) => {
           const data = {};
-          await Promise.all(ids.map(async (kid) => {
-            let value = await leerK(`${type}-${kid}`);
+          for (const kid of ids) {
+            let value = leerK(`${type}-${kid}`);
             if (type === 'app-state-sync-key' && value) value = proto.Message.AppStateSyncKeyData.fromObject(value);
             data[kid] = value;
-          }));
+          }
           return data;
         },
         set: async (data) => {
-          const ops = [];
           for (const type in data) {
             for (const kid in data[type]) {
               const value = data[type][kid];
-              const _id = idDe(`${type}-${kid}`);
-              ops.push(value
-                ? { updateOne: { filter: { _id }, update: { $set: { v: JSON.stringify(value, BufferJSON.replacer), s: sid } }, upsert: true } }
-                : { deleteOne: { filter: { _id } } });
+              poner(`${type}-${kid}`, value ? JSON.stringify(value, BufferJSON.replacer) : null);
             }
           }
-          if (ops.length) await col.bulkWrite(ops, { ordered: false });
         }
       }
     },
     saveCreds: async () => {
-      await col.updateOne({ _id: idDe('creds') }, { $set: { v: JSON.stringify(creds, BufferJSON.replacer), s: sid } }, { upsert: true });
+      poner('creds', JSON.stringify(creds, BufferJSON.replacer));
+      await flush(); // las credenciales sí se guardan de inmediato (no bloquea mensajes)
     }
   };
 }
 async function borrarSesionMongo(sid) {
+  const activa = sesionesAuth.get(sid);
+  if (activa) { await activa.vaciar(); sesionesAuth.delete(sid); }
   if (mongoDb) await mongoDb.collection('auth').deleteMany({ s: sid });
 }
+
+// Al apagar/reiniciar Render: guardar lo pendiente antes de salir
+let apagando = false;
+async function apagarLimpio(senal) {
+  if (apagando) return;
+  apagando = true;
+  console.log(`${senal}: guardando datos pendientes antes de salir...`);
+  const pendientes = [...sesionesAuth.values()].map((x) => x.flush()).concat(Object.values(colaDocs));
+  await Promise.race([Promise.allSettled(pendientes), new Promise((r) => setTimeout(r, 8000))]);
+  process.exit(0);
+}
+process.on('SIGTERM', () => apagarLimpio('SIGTERM'));
+process.on('SIGINT', () => apagarLimpio('SIGINT'));
 // Números de subbots con sesión guardada
 async function listarSesionesSub() {
   const res = [];
@@ -285,12 +347,14 @@ async function consultarTikwm(url) {
         const res = await fetch(host, {
           method: 'POST',
           headers,
-          body: new URLSearchParams({ url, hd: '1' }).toString()
+          body: new URLSearchParams({ url, hd: '1' }).toString(),
+          signal: AbortSignal.timeout(12000)
         });
         const texto = await res.text();
         if (!res.ok) {
           ultimoError = new Error(`HTTP ${res.status} - ${texto.slice(0, 150).replace(/\s+/g, ' ')}`);
           console.error(`[tikwm] ${host} intento ${intento}:`, ultimoError.message);
+          if (res.status === 403 || res.status === 429) break; // bloqueado: reintentar igual no sirve
           continue;
         }
         let json;
@@ -433,57 +497,47 @@ async function obtenerTikTok(url) {
 }
 
 // ── Conversión de video MP4 para TikTok ──────────────────────────────────────
-function convertirVideo(buffer) {
-  return new Promise((resolve, reject) => {
-    const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
-    const entrada = path.join(os.tmpdir(), `tt_in_${id}.mp4`);
-    const salida = path.join(os.tmpdir(), `tt_out_${id}.mp4`);
+// Lee los códecs con "ffmpeg -i" (sin dependencia de ffprobe). Sin salida ffmpeg termina con error: la info va en stderr.
+async function sondearVideo(archivo) {
+  try { await execFileAsync(FFMPEG_BIN, ['-hide_banner', '-i', archivo], { timeout: 15000 }); return ''; }
+  catch (e) { return String(e.stderr || ''); }
+}
 
-    const limpiar = () => {
-      try { fs.rmSync(entrada, { force: true }); } catch {}
-      try { fs.rmSync(salida, { force: true }); } catch {}
-    };
+// Antes se recodificaba SIEMPRE con libx264 (muy lento en Render). Ahora, si el video ya es H.264
+// (lo normal en TikTok) solo se reempaqueta con faststart en menos de 1 s; se recodifica solo si hace falta.
+async function convertirVideo(buffer) {
+  const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+  const entrada = path.join(os.tmpdir(), `tt_in_${id}.mp4`);
+  const salida = path.join(os.tmpdir(), `tt_out_${id}.mp4`);
+  try {
+    await fsp.writeFile(entrada, buffer);
+    const info = await sondearVideo(entrada);
+    const linea = (info.match(/Video: [^\n]*/) || [''])[0];
+    const esH264 = /Video: h264/.test(linea) && /yuv420p/.test(linea);
+    const hayAudio = /Audio: /.test(info);
+    const audioAac = /Audio: aac/.test(info);
 
-    try {
-      fs.writeFileSync(entrada, buffer);
-      execFile(
-        FFMPEG_BIN,
-        [
-          '-y',
-          '-i', entrada,
-          '-map', '0:v:0',
-          '-map', '0:a:0?',
-          '-c:v', 'libx264',
-          '-preset', 'veryfast',
-          '-crf', '18',
-          '-pix_fmt', 'yuv420p',
-          '-c:a', 'copy',
-          '-movflags', '+faststart',
-          salida
-        ],
-        (err, _stdout, stderr) => {
-          try {
-            if (err) {
-              console.error('FFmpeg ERROR:', stderr);
-              return reject(err);
-            }
-            if (!fs.existsSync(salida)) {
-              return reject(new Error('No se generó el video'));
-            }
-            const resultado = fs.readFileSync(salida);
-            resolve(resultado);
-          } catch (e) {
-            reject(e);
-          } finally {
-            limpiar();
-          }
-        }
-      );
-    } catch (e) {
-      limpiar();
-      reject(e);
+    const audio = !hayAudio ? [] : audioAac ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '128k'];
+    const base = ['-y', '-hide_banner', '-loglevel', 'error', '-i', entrada, '-map', '0:v:0', '-map', '0:a:0?'];
+    const copiar = [...base, '-c:v', 'copy', ...audio, '-movflags', '+faststart', salida];
+    const recodificar = [...base, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', ...audio, '-movflags', '+faststart', salida];
+
+    let ultimo;
+    for (const args of (esH264 ? [copiar, recodificar] : [recodificar])) {
+      try {
+        await execFileAsync(FFMPEG_BIN, args, { timeout: 180000, maxBuffer: 8 * 1024 * 1024 });
+        if (fs.existsSync(salida)) return await fsp.readFile(salida);
+        ultimo = new Error('No se generó el video');
+      } catch (e) {
+        ultimo = e;
+        console.error('FFmpeg ERROR:', String(e.stderr || e.message).slice(0, 300));
+      }
     }
-  });
+    throw ultimo;
+  } finally {
+    try { fs.rmSync(entrada, { force: true }); } catch {}
+    try { fs.rmSync(salida, { force: true }); } catch {}
+  }
 }
 
 // ── Soporte para Stickers con Sonido (!stickeraudio) ─────────────────────────
@@ -1329,7 +1383,6 @@ sock.ev.on('connection.update', (update) => {
   const coldown = 40 * 1000
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     for (const m of messages) guardarMedia(m);
-    console.log(`[upsert] tipo=${type} mensajes=${messages.length}`);
     if (type !== 'notify') return;
 
     for (const msg of messages) {
@@ -1503,7 +1556,6 @@ sock.ev.on('connection.update', (update) => {
         {
           continue
         }
-        console.log("xd" + leera.status)
        
         
 
