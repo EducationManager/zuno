@@ -1499,10 +1499,10 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
         await reply("Anti Link activado")
       }
-      if(q.includes("https://"))
+      if(q.includes("https://") || q.includes('.com'))
       {
-        const antiGet = getAjustes(antiLink)
-        if(antiGet.onn)
+        const antiGet = leerDoc('antiLink', {activo: ''})
+        if((antiGet['activo'] || '' === 'si'))
         {
           return reply("No puedes mandar links.")
         }
