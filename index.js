@@ -1443,6 +1443,43 @@ async function leonBotStart(opts = {}) {
           await reply(`🌐 Modo global: *${d.globalOff ? 'TODOS LOS BOTS APAGADOS' : 'TODOS LOS BOTS ENCENDIDOS'}*`);
           continue;
         }
+if (command === 'setmenu' || command === 'resetmenu') {
+  if (!esOwner) { await reply('❌ Solo el dueño del bot.'); continue; }
+  const doc = leerDoc('menumedia', {});
+
+  if (command === 'resetmenu') {
+    delete doc[botId];
+    guardarDoc('menumedia', doc);
+    await reply('✅ Menú restablecido al GIF por defecto.');
+    continue;
+  }
+
+  // Opción A: !setmenu https://link.com/archivo.mp4 (o .jpg/.png)
+  if (/^https?:\/\//i.test(args[0] || '')) {
+    const u = args[0];
+    doc[botId] = { url: u, tipo: /\.(mp4|gif|webm)(\?|$)/i.test(u) ? 'video' : 'image' };
+    guardarDoc('menumedia', doc);
+    await reply('✅ Media del menú actualizada.');
+    continue;
+  }
+
+  // Opción B: responde (o envía con !setmenu en el pie) una imagen, video o gif
+  const media = buscarMedia(msg);
+  if (!media?.origen || media.tipo === 'stickerMessage') {
+    await reply('🖼️ Responde a una imagen/video/gif con `!setmenu`, o usa `!setmenu <url>`.\n`!resetmenu` para volver al original.');
+    continue;
+  }
+  try {
+    const buf = await descargarMediaSeguro(sock, media.origen);
+    if (buf.length > 8 * 1024 * 1024) { await reply('❌ Máximo 8 MB.'); continue; }
+    doc[botId] = { tipo: media.tipo === 'videoMessage' ? 'video' : 'image', b64: buf.toString('base64') };
+    guardarDoc('menumedia', doc);
+    await reply('✅ Media del menú actualizada.');
+  } catch (e) {
+    await reply('❌ No pude guardar esa media: ' + (e.message || 'error'));
+  }
+  continue;
+}
 
         // Apagado/encendido SOLO de este bot (principal o subbot)
         if (command === 'activarbot' || command === 'desactivarbot') {
@@ -2054,16 +2091,26 @@ async function leonBotStart(opts = {}) {
               '*!cname* <nombre>'
             ]);
 
-          try {
-            await sock.sendMessage(from, {
-              video: { url: 'https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExdnpqajRrbHV4M2lmZGJjcmJ4eW96M2lzZXlxdGtmZmduMno0cDNkeCZlcD12MV9naWZzX3NlYXJjaCZjdD1n/0hOv2XU9mvAFOyKq2e/giphy.mp4' },
-              gifPlayback: true,
-              caption: encabezado
-            });
-          } catch (e) {
-            console.error('[menu gif]:', e.message);
-            await sock.sendMessage(from, { text: encabezado });
-          }
+const mm = leerDoc('menumedia', {})[botId];
+try {
+  let envio;
+  if (mm?.b64 || mm?.url) {
+    const fuente = mm.b64 ? Buffer.from(mm.b64, 'base64') : { url: mm.url };
+    envio = mm.tipo === 'video'
+      ? { video: fuente, gifPlayback: true, caption: encabezado }
+      : { image: fuente, caption: encabezado };
+  } else {
+    envio = {
+      video: { url: 'https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExdnpqajRrbHV4M2lmZGJjcmJ4eW96M2lzZXlxdGtmZmduMno0cDNkeCZlcD12MV9naWZzX3NlYXJjaCZjdD1n/0hOv2XU9mvAFOyKq2e/giphy.mp4' },
+      gifPlayback: true,
+      caption: encabezado
+    };
+  }
+  await sock.sendMessage(from, envio);
+} catch (e) {
+  console.error('[menu media]:', e.message);
+  await sock.sendMessage(from, { text: encabezado });
+}
 
         } else if (command === 'dog') {
           const res = await fetch('https://dog.ceo/api/breeds/image/random');
@@ -2094,6 +2141,7 @@ async function leonBotStart(opts = {}) {
           await reply(chat.choices[0].message.content)
 
         }
+
 
         else if (command === 'imagen' || command === 'image')
         {
@@ -3450,6 +3498,7 @@ async function leonBotStart(opts = {}) {
   await cargarDoc('datos', {});
   await cargarDoc('tratos', { tratos: {} });
   await cargarDoc('numero', { number: '' });
+  await cargarDoc('menumedia', {});
   leerbot = leerDatos();
   bot_name = leerbot.name;
   subbot_name = leerbot.subbotname;
