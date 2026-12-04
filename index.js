@@ -1481,7 +1481,27 @@ if (command === 'setmenu' || command === 'resetmenu') {
   }
   continue;
 }
-
+      if(command === "antilink-activate" || command === "antilink-desactivate")
+      {
+        if (!from.endsWith('@g.us')) return reply('ℹ️ Solo en grupos.');
+        const check = await verificarPermisosGrupo(sock, from, senderJid);
+        if(!check.ok)
+        {
+          reply("ℹ️ Solo los administradores pueden utilizar este comando.")
+          continue
+        }
+        const onn = command === "antilink-activate"
+        setAjuste(antiLink, { activado: onn });
+        
+      }
+      if(q.includes("https://"))
+      {
+        const antiGet = getAjustes(antiLink)
+        if(antiGet.onn)
+        {
+          return reply("No puedes mandar links.")
+        }
+      }
         // Apagado/encendido SOLO de este bot (principal o subbot)
         if (command === 'activarbot' || command === 'desactivarbot') {
           if (!esOwner) { await reply('No eres dueño del bot.'); continue; }
@@ -3443,8 +3463,7 @@ try {
         } catch (e) {
           await reply(`❌ ${e.message}`);
         }
-      }
-      else if (command === 'subbots') {
+      }  else if (command === 'subbots') {
         if (!esOwnerGlobal) { await reply('❌ Solo el dueño puede ver la lista.'); continue; }
         const lista = [...subBots.keys()];
         await reply(lista.length
