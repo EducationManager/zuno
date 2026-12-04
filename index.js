@@ -66,6 +66,17 @@ const YTDLP_LOCAL = path.join(__dirname, 'bin', 'yt-dlp');
 const YTDLP_BIN = process.env.YTDLP_PATH || (fs.existsSync(YTDLP_LOCAL) ? YTDLP_LOCAL : 'yt-dlp');
 // yt-dlp necesita ffmpeg para unir video+audio; se le indica cuál usar (el de ffmpeg-static no está en el PATH)
 const YTDLP_FFMPEG = path.isAbsolute(FFMPEG_BIN) ? ['--ffmpeg-location', FFMPEG_BIN] : [];
+// YouTube exige un runtime de JavaScript para resolver sus desafíos; se usa el Node que ya tiene el servidor.
+// YTDLP_PROXY (opcional): proxy para salir con otra IP si YouTube bloquea la de Render.
+const YTDLP_EXTRA = ['--js-runtimes', 'node', ...(process.env.YTDLP_PROXY ? ['--proxy', process.env.YTDLP_PROXY] : [])];
+// Cookies de YouTube (opcional): variable YTDLP_COOKIES o Secret File de Render en /etc/secrets/cookies.txt.
+// Se copia a /tmp porque yt-dlp intenta reescribir el archivo y los Secret Files son de solo lectura.
+function cookiesYtDlp() {
+  const origen = process.env.YTDLP_COOKIES || (fs.existsSync('/etc/secrets/cookies.txt') ? '/etc/secrets/cookies.txt' : null);
+  if (!origen || !fs.existsSync(origen)) return [];
+  const copia = path.join(os.tmpdir(), 'yt_cookies.txt');
+  try { fs.copyFileSync(origen, copia); return ['--cookies', copia]; } catch { return []; }
+}
 const groq = require("groq-sdk")
 // ── Estado y caché en memoria ────────────────────────────────────────────────
 const mediaCache = new Map();
@@ -470,7 +481,7 @@ async function ttYtDlp(url) {
   try {
     const { stdout } = await execFileAsync(
       YTDLP_BIN,
-      [...YTDLP_FFMPEG, '--no-playlist', '--no-simulate', '--dump-json', '-f', 'b[ext=mp4]/b', '-o', archivo, url],
+      [...YTDLP_FFMPEG, ...YTDLP_EXTRA, '--no-playlist', '--no-simulate', '--dump-json', '-f', 'b[ext=mp4]/b', '-o', archivo, url],
       { maxBuffer: 20 * 1024 * 1024, timeout: 120000 }
     );
     const j = JSON.parse(stdout.trim().split('\n')[0]);
@@ -1900,6 +1911,8 @@ sock.ev.on('connection.update', (update) => {
 
             await execFileAsync(YTDLP_BIN, [
               ...YTDLP_FFMPEG,
+              ...YTDLP_EXTRA,
+              ...cookiesYtDlp(),
               '-f', 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b',
               '--merge-output-format', 'mp4',
               '--no-playlist',
@@ -1919,9 +1932,12 @@ sock.ev.on('connection.update', (update) => {
             console.error('YT-DLP:', error.code === 'ENOENT'
               ? 'yt-dlp NO está instalado en el servidor (revisa el Build Command de Render)'
               : String(error.stderr || error.message).slice(0, 400));
+            const detalle = String(error.stderr || error.message);
             await reply(error.code === 'ENOENT'
               ? '⚡ *_Utilities_* ⚡\n\n❌ Descargas de YouTube no disponibles en este servidor.'
-              : '⚡ *_Utilities_* ⚡\n\n❌ Error descargando el video.');
+              : /429|Too Many Requests|Sign in to confirm|not a bot/i.test(detalle)
+                ? '⚡ *_Utilities_* ⚡\n\n❌ YouTube está bloqueando al servidor por ahora. Inténtalo más tarde.'
+                : '⚡ *_Utilities_* ⚡\n\n❌ Error descargando el video.');
           } finally {
             if (archivo) {
               try { fs.rmSync(archivo, { force: true }); } catch {}
