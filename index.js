@@ -3400,7 +3400,7 @@ sock.ev.on('connection.update', (update) => {
       } else if (command === 'stats') {
         const mem = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
         const up = Math.floor(process.uptime());
-        await reply(`📊 *${bot_name ?? subbot_name} BOT STATS*\n• *RAM:* ${mem} MB\n• *Uptime:* ${up}s\n• *Node:* ${process.version}`);
+        await reply(`📊 *${bot_name ?? subbot_name}*\n• *RAM:* ${mem} MB\n• *Uptime:* ${up}s\n• *Node:* ${process.version}`);
       } else if (command === 'chatinfo') {
         if (!from.endsWith('@g.us')) return reply('ℹ️ Este chat es privado.');
         const meta = await sock.groupMetadata(from);
