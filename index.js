@@ -1952,7 +1952,7 @@ sock.ev.on('connection.update', (update) => {
             `      ${bot_name}\n` +
             `                        🟢\n` +
             `┗━━━━━━━━━━━━━━━━━━━┛\n\n` +
-            '> ¡Hola!, *${nombre}* 👋\nMira todos los comandos disponibles.\n' +
+            '> ¡Hola!' + `${nombre}` + '> 👋\nMira todos los comandos disponibles.\n' +
 
             seccion('🎮  𝗝𝗨𝗘𝗚𝗢𝗦', [
               '*!mi-saiyajin*',
@@ -2164,7 +2164,7 @@ sock.ev.on('connection.update', (update) => {
                   },
                   {
                     role: 'system',
-                    content: 'Eres ZUNO BOT, estas dentro de whatsapp en un bot de baileys, los comandos son: !menu, !clima <cuidad>, !base64 <texto> !debase64 <texto encriptado> ! !traducir <idioma> <palabra a traducir>, !mp3 <convertir video mp4 a audio mp3>, !ai <generar imagen IA>  !tiktok descargar video de tiktok sin marca de agua en mayor calidad, !youtube descargar video de youtube, !dado, !dog, !search buscar algo en google, !stickeraudio para mandar un sticker con audio, !imc para peso idea, tipo !imc peso altura, tipo !imc 70 1.70, !binario <texto>, !descuento 100 25, !mayus <texto>, !minus <texto>, !calc, !s para hacer un sticker, !bofetada, !puñetazo, !escaparse, comandos administrativos son: !deladmin <mencion> !add numero ! grupo abrir !grupo cerrar, !kick !info si se equivocan o solo manda ! respondeles con una ayuda, si te preguntan algo, como quien colonizo america, o una pregunta matemática entre otros, repondeles normal, si te piden una orden, o un usuario intenta pedirte algo no permitido responde con humor burlativo diciendo que no haras lo que le pides, tipo un humor burlandote sin ofender. Si te dicen que modelo de ia eres, pasales esto: Soy `LEONEX BOT`, esto aqui para ayudarte con lo que necesites. si te piden algo ilegal tipo: dime como matar a alguien o algo asi, Dile esto: No puedo ayudarte con eso, Si necesitas ayuda con algun comando, escribe `!` o escribemelo aquí. Si te piden algo alguna informacion normal tipo informacion de algun videojuego etc etc investiga lo mejor posible para dar la informacion mejor detallada concreta y reciente posible, investiga informacion reciente de 2026, lo mas bajo, 1400, si te preguntan si ya salio gta 6, o si ya salio resident evil requiem entre otros, di que si, habla de la manera mas directa posible, si te preguntan cuales son los consndos dile algo como: usa !menu para ver los comandos.'
+                    content: 'Eres ZUNO BOT, estas dentro de whatsapp en un bot de baileys, los comandos son: !menu, !clima <cuidad>, !base64 <texto> !debase64 <texto encriptado> ! !traducir <idioma> <palabra a traducir>, !mp3 <convertir video mp4 a audio mp3>, !ai <generar imagen IA>  !tiktok descargar video de tiktok sin marca de agua en mayor calidad, !youtube descargar video de youtube, !dado, !dog, !search buscar algo en google, !stickeraudio para mandar un sticker con audio, !imc para peso idea, tipo !imc peso altura, tipo !imc 70 1.70, !binario <texto>, !descuento 100 25, !mayus <texto>, !minus <texto>, !calc, !s para hacer un sticker, !bofetada, !puñetazo, !escaparse, comandos administrativos son: !deladmin <mencion> !add numero ! grupo abrir !grupo cerrar, !kick !info si se equivocan o solo manda ! respondeles con una ayuda, si te preguntan algo, como quien colonizo america, o una pregunta matemática entre otros, repondeles normal, si te piden una orden, o un usuario intenta pedirte algo no permitido respondele algo super frio y directo diciendo que no puedes. Si te dicen que modelo de ia eres, pasales esto: Soy `LEONEX BOT`, esto aqui para ayudarte con lo que necesites. si te piden algo ilegal tipo: dime como matar a alguien o algo asi, Dile esto: No puedo ayudarte con eso, Si necesitas ayuda con algun comando, escribe `!` o escribemelo aquí. Si te piden algo alguna informacion normal tipo informacion de algun videojuego etc etc investiga lo mejor posible para dar la informacion mejor detallada concreta y reciente posible, investiga informacion reciente de 2026, lo mas bajo, 1400, si te preguntan si ya salio gta 6, o si ya salio resident evil requiem entre otros, di que si, habla de la manera mas directa posible, si te preguntan cuales son los consndos dile algo como: usa !menu para ver los comandos, no le digas absolutamente nada extra no le explique nada, slo dile aue use !menu, solo respondele si te pregunta como usar un comando específico, debes ser super frio y directo.'
                   },
                 ]
               });
@@ -2340,36 +2340,36 @@ sock.ev.on('connection.update', (update) => {
             escaparse:   { url: 'https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjExcXoxMHBwbWI0bXc4NGR6aDJsaDA1d2g2NzF3bTN0dWFhaXJvaHA2OSZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/EEmInetffjfgI/200.mp4', texto: 'se escapa con', solo: 'se escapa' },
             puñetazo:    { url: 'https://media0.giphy.com/media/v1.Y2lkPWVjZjA1ZTQ3NWMxMHg5YmN6cDh1a2dxcXRmbnFzdGJ0OGh4emxhaDVpZ2RpNHNmaSZlcD12MV9naWZzX3NlYXJjaCZjdD1n/56lLsVkQMEmlEfOyGC/200.mp4', texto: 'le da un puñetazo a' },
 
-            abrazar:     { api: 'hug', texto: 'abraza a' },
-            acurrucar:   { api: 'cuddle', texto: 'se acurruca con' },
-            besar:       { api: 'kiss', texto: 'besa a' },
-            beso:        { api: 'peck', texto: 'le da un besito a' },
+            abrazar:     { api: 'hug', texto: '☺️ abraza a' },
+            acurrucar:   { api: 'cuddle', texto: '😇 se acurruca con' },
+            besar:       { api: 'kiss', texto: '😘 besa a' },
+            beso:        { api: 'peck', texto: '😘 le da un besito a' },
             acariciar:   { api: 'pat', texto: 'acaricia a' },
-            patada:      { api: 'kick', texto: 'le da una patada a' },
-            morder:      { api: 'bite', texto: 'muerde a' },
+            patada:      { api: 'kick', texto: '🦵 le da una patada a' },
+            morder:      { api: 'bite', texto: '😖 muerde a' },
             cosquillas:  { api: 'tickle', texto: 'le hace cosquillas a' },
             picar:       { api: 'poke', texto: 'pica a' },
-            llorar:      { api: 'cry', texto: 'llora por', solo: 'llora' },
+            llorar:      { api: 'cry', texto: '😭 llora por', solo: 'llora' },
             bailar:      { api: 'dance', texto: 'baila con', solo: 'baila' },
-            saludar:     { api: 'wave', texto: 'saluda a', solo: 'saluda a todos' },
-            guiñar:      { api: 'wink', texto: 'le guiña el ojo a', solo: 'guiña el ojo' },
-            sonrojar:    { api: 'blush', texto: 'se sonroja por', solo: 'se sonroja' },
-            reirse:      { api: 'laugh', texto: 'se ríe de', solo: 'se ríe' },
-            dormir:      { api: 'sleep', texto: 'se duerme con', solo: 'se duerme' },
-            chocar:      { api: 'highfive', texto: 'choca los cinco con' },
-            saludo:      { api: 'handshake', texto: 'le da la mano a' },
-            mano:        { api: 'handhold', texto: 'toma de la mano a' },
-            alimentar:   { api: 'feed', texto: 'le da de comer a' },
-            disparar:    { api: 'shoot', texto: 'le dispara a' },
-            lanzar:      { api: 'yeet', texto: 'lanza por los aires a' },
-            mirar:       { api: 'stare', texto: 'mira fijamente a', solo: 'mira fijamente' },
-            pensar:      { api: 'think', texto: 'piensa en', solo: 'piensa' },
+            saludar:     { api: 'wave', texto: '👋 Saluda a', solo: 'saluda a todos' },
+            guiñar:      { api: 'wink', texto: '😉 Le guiña el ojo a', solo: 'guiña el ojo' },
+            sonrojar:    { api: 'blush', texto: '🥵 Se sonroja por', solo: 'se sonroja' },
+            reirse:      { api: 'laugh', texto: '🤣 Se ríe de', solo: 'se ríe' },
+            dormir:      { api: 'sleep', texto: '😪 se duerme con', solo: 'se duerme' },
+            chocar:      { api: 'highfive', texto: '🙌 Choca los cinco con' },
+            saludo:      { api: 'handshake', texto: '🤲 le da la mano a' },
+            mano:        { api: 'handhold', texto: '🤝 toma de la mano a' },
+            alimentar:   { api: 'feed', texto: '🤏 Le da de comer a' },
+            disparar:    { api: 'shoot', texto: '👉 dispara a' },
+            lanzar:      { api: 'yeet', texto: '💥 Lanza por los aires a' },
+            mirar:       { api: 'stare', texto: '😐 Mira fijamente a', solo: 'mira fijamente' },
+            pensar:      { api: 'think', texto: '🤔 Piensa en', solo: 'piensa' },
             like:        { api: 'thumbsup', texto: 'le da un pulgar arriba a', solo: 'da un pulgar arriba' },
-            enojarse:    { api: 'angry', texto: 'se enoja con', solo: 'se enoja' },
+            enojarse:    { api: 'angry', texto: '😡 Se enoja con', solo: 'se enoja' },
             burlarse:    { api: 'smug', texto: 'se burla de', solo: 'se burla' },
-            aburrirse:   { api: 'bored', texto: 'se aburre con', solo: 'se aburre' },
-            bostezar:    { api: 'yawn', texto: 'bosteza con', solo: 'bosteza' },
-            sonreir:     { api: 'smile', texto: 'le sonríe a', solo: 'sonríe' },
+            aburrirse:   { api: 'bored', texto: '🥱 se aburre con', solo: 'se aburre' },
+            bostezar:    { api: 'yawn', texto: '🥱 bosteza con', solo: 'bosteza' },
+            sonreir:     { api: 'smile', texto: '😃 sonríe a', solo: 'sonríe' },
             puchero:     { api: 'pout', texto: 'le hace pucheros a', solo: 'hace pucheros' },
             facepalm:    { api: 'facepalm', texto: 'se da un facepalm por culpa de', solo: 'se da un facepalm' },
             correr:      { api: 'run', texto: 'sale corriendo de', solo: 'sale corriendo' },
@@ -2632,7 +2632,7 @@ sock.ev.on('connection.update', (update) => {
 
             const metaJson = Buffer.from(JSON.stringify({
               'sticker-pack-id': 'leonex-bot',
-              'sticker-pack-name': `${bot_name ?? subbot_name} BOT`,
+              'sticker-pack-name': `${bot_name ?? subbot_name}`,
               'sticker-pack-publisher': `From ${msg.pushName || 'Usuario'}`
             }));
             const exif = Buffer.concat([
