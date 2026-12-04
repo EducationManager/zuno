@@ -1,3 +1,4 @@
+const extras = require('./extras.js')
 const express = require('express')
 const app = express()
 const CHISTES = require('./chistes.js')
