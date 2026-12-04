@@ -1483,6 +1483,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
 }
       if(command === "antilink-activate" || command === "antilink-desactivate")
       {
+        const senderJid = msg.key.participant || msg.key.remoteJid
         if (!from.endsWith('@g.us')) return reply('ℹ️ Solo en grupos.');
         const check = await verificarPermisosGrupo(sock, from, senderJid);
         if(!check.ok)
