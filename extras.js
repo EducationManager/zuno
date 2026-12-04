@@ -1,0 +1,551 @@
+// ═══════════════════════════════════════════════════════════════════════════
+//  EXTRAS: economía completa, tienda, ahorcado, antilink, noticias, tts, recordar
+//  Uso en index.js:  const extras = require('./extras.js')({ leerDoc, guardarDoc, numDe, OWNER_NUM, PREFIX });
+// ═══════════════════════════════════════════════════════════════════════════
+module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, PREFIX = '!' }) {
+  let eco = { users: {} };                       // economía (global para todos los bots)
+  let ext = { grupos: {}, recordatorios: [] };   // antilink por grupo + recordatorios
+  const socks = new Map();                       // botId -> sock (el último conectado)
+  const juegos = new Map();                      // ahorcado por chat
+  const metaCache = new Map();                   // groupMetadata en caché
+  const timers = {};
+  const MONEDA = '🪙';
+
+  // ── Utilidades ────────────────────────────────────────────────────────────
+  const fmt = (n) => Math.floor(n).toLocaleString('es-PY');
+  const rnd = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const tiempo = (ms) => {
+    const s = Math.ceil(ms / 1000), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+    return [d && `${d}d`, h && `${h}h`, m && `${m}m`, (x || !(d || h || m)) && `${x}s`].filter(Boolean).join(' ');
+  };
+  const sinAcentos = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+  function guardarEco() { clearTimeout(timers.eco); timers.eco = setTimeout(() => guardarDoc('economia', eco), 1500); }
+  function guardarExt() { clearTimeout(timers.ext); timers.ext = setTimeout(() => guardarDoc('extras', ext), 1500); }
+  function flush() {
+    clearTimeout(timers.eco); clearTimeout(timers.ext);
+    guardarDoc('economia', eco); guardarDoc('extras', ext);
+  }
+
+  const nivelDe = (xp) => Math.floor(Math.sqrt(xp / 40)) + 1;
+  const xpDe = (nivel) => 40 * (nivel - 1) ** 2;
+
+  function user(id, nombre, jid) {
+    let u = eco.users[id];
+    if (!u) {
+      u = eco.users[id] = { cartera: 200, banco: 0, xp: 0, nivel: 1, inv: {}, racha: 0, ultDaily: 0, ultTrabajo: 0, ultCrimen: 0, ultRobo: 0, ultApuesta: 0, ultXp: 0, trebol: false, ganado: 0, perdido: 0 };
+    }
+    if (nombre) u.nombre = nombre;
+    if (jid) u.jid = jid;
+    return u;
+  }
+  const nombreDe = (id) => eco.users[id]?.nombre || `+${id}`;
+
+  // ── Identidad (soporta jids @lid en grupos) ──────────────────────────────
+  async function metaGrupo(sock, from) {
+    const c = metaCache.get(from);
+    if (c && Date.now() - c.t < 5 * 60 * 1000) return c.meta;
+    const meta = await sock.groupMetadata(from);
+    metaCache.set(from, { t: Date.now(), meta });
+    return meta;
+  }
+  async function idDe(sock, from, jid) {
+    if (!jid) return null;
+    if (!String(jid).endsWith('@lid')) return numDe(jid);
+    if (from.endsWith('@g.us')) {
+      try {
+        const m = await metaGrupo(sock, from);
+        const p = m.participants.find((x) => x.id === jid || x.lid === jid);
+        const tel = p && (p.phoneNumber || (String(p.id).endsWith('@s.whatsapp.net') ? p.id : ''));
+        if (tel) return numDe(tel);
+      } catch {}
+    }
+    return numDe(jid);
+  }
+  const jidEmisor = (sock, msg) => (msg.key.fromMe ? sock.user?.id : (msg.key.participantAlt || msg.key.participant || msg.key.remoteJid));
+  async function permisosGrupo(sock, from, senderJid) {
+    const meta = await metaGrupo(sock, from);
+    const coincide = (p, n) => !!n && [p.id, p.lid, p.phoneNumber].filter(Boolean).map(numDe).includes(n);
+    const yo = numDe(sock.user?.id), yoLid = numDe(sock.user?.lid), s = numDe(senderJid);
+    const sp = meta.participants.find((p) => coincide(p, s));
+    const bp = meta.participants.find((p) => coincide(p, yo) || coincide(p, yoLid));
+    return { admin: !!sp?.admin, botAdmin: !!bp?.admin };
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // ECONOMÍA
+  // ═════════════════════════════════════════════════════════════════════════
+  const TRABAJOS = ['programador', 'repartidor', 'cocinero', 'albañil', 'diseñador', 'taxista', 'jardinero', 'mecánico', 'streamer', 'profesor particular', 'pescador', 'barista'];
+  const ITEMS = {
+    pala:    { precio: 800,   desc: '+20% de ganancia en !trabajar (pasivo)' },
+    laptop:  { precio: 5000,  desc: '+60% de ganancia en !trabajar (pasivo)' },
+    candado: { precio: 1000,  desc: 'Bloquea 1 intento de robo contra ti (se usa solo)' },
+    trebol:  { precio: 1500,  desc: 'Tu próxima !apostar tiene 65% de ganar (!usar trebol)' },
+    pocion:  { precio: 600,   desc: 'Reinicia el tiempo de espera de !trabajar (!usar pocion)' },
+    medalla: { precio: 20000, desc: 'Decorativa: aparece en tu !perfil' }
+  };
+  const tiene = (u, it) => (u.inv[it] || 0) > 0;
+  const quitar = (u, it, n = 1) => { u.inv[it] = (u.inv[it] || 0) - n; if (u.inv[it] <= 0) delete u.inv[it]; };
+  const cantidadArg = (txt, max) => {
+    const t = String(txt || '').toLowerCase();
+    if (['all', 'todo', 'max'].includes(t)) return max;
+    if (t === 'mitad') return Math.floor(max / 2);
+    const n = Math.floor(Number(t.replace(/[.,](?=\d{3})/g, '').replace(',', '.')));
+    return Number.isFinite(n) ? n : NaN;
+  };
+
+  function darXp(u, cant) {
+    u.xp += cant;
+    const nuevo = nivelDe(u.xp);
+    if (nuevo > u.nivel) {
+      const bono = nuevo * 100;
+      u.nivel = nuevo; u.cartera += bono;
+      return `🆙 ¡Subiste al *nivel ${nuevo}*! Bono: +${fmt(bono)} ${MONEDA}`;
+    }
+    return null;
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // AHORCADO
+  // ═════════════════════════════════════════════════════════════════════════
+  const PALABRAS = ['computadora', 'teclado', 'elefante', 'mariposa', 'chocolate', 'montana', 'biblioteca', 'guitarra', 'telefono', 'aventura', 'dinosaurio', 'astronauta', 'helicoptero', 'paraguas', 'refrigerador', 'tormenta', 'bicicleta', 'ventilador', 'pinguino', 'murcielago', 'cocodrilo', 'universo', 'pelicula', 'mochila', 'zapatilla', 'hamburguesa', 'relampago', 'tesoro', 'castillo', 'dragon', 'fantasma', 'pirata', 'submarino', 'telescopio', 'calculadora', 'microfono', 'camiseta', 'tortuga', 'jirafa', 'canguro', 'volcan', 'desierto', 'cascada', 'bosque', 'cohete', 'planeta', 'galaxia', 'estrella', 'cuaderno', 'escalera', 'ventana', 'almohada', 'zanahoria', 'sandia', 'frutilla', 'mandioca', 'empanada', 'terere', 'chipa', 'guarani', 'paraguay', 'teclas', 'servidor', 'programa', 'internet', 'videojuego', 'pantalla', 'auriculares', 'cargador', 'bateria', 'whatsapp'];
+  const HORCA = [
+    '  +---+\n  |   |\n      |\n      |\n      |\n      |\n=========',
+    '  +---+\n  |   |\n  O   |\n      |\n      |\n      |\n=========',
+    '  +---+\n  |   |\n  O   |\n  |   |\n      |\n      |\n=========',
+    '  +---+\n  |   |\n  O   |\n /|   |\n      |\n      |\n=========',
+    '  +---+\n  |   |\n  O   |\n /|\\  |\n      |\n      |\n=========',
+    '  +---+\n  |   |\n  O   |\n /|\\  |\n /    |\n      |\n=========',
+    '  +---+\n  |   |\n  O   |\n /|\\  |\n / \\  |\n      |\n========='
+  ];
+  const palabraVista = (j) => [...j.palabra].map((c) => (j.aciertos.has(c) ? c.toUpperCase() : '_')).join(' ');
+  const estadoHorca = (j) => '```' + HORCA[6 - j.vidas] + '```\n\n' + `Palabra: *${palabraVista(j)}*\n❤️ Vidas: ${j.vidas}   ❌ Fallos: ${[...j.fallos].join(' ').toUpperCase() || '-'}`;
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // NOTICIAS (RSS) y TTS
+  // ═════════════════════════════════════════════════════════════════════════
+  const decodificar = (s) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, '\'').replace(/\s+/g, ' ').trim();
+  function parsearRss(xml) {
+    const tag = (b, t) => { const m = b.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`)); return m ? decodificar(m[1]) : ''; };
+    return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => ({ titulo: tag(m[1], 'title'), link: tag(m[1], 'link') })).filter((x) => x.titulo);
+  }
+  const cacheNoticias = new Map();
+  async function traerNoticias(tema) {
+    const clave = (tema || '').toLowerCase();
+    const c = cacheNoticias.get(clave);
+    if (c && Date.now() - c.t < 10 * 60 * 1000) return c.items;
+    const urls = tema
+      ? [`https://news.google.com/rss/search?q=${encodeURIComponent(tema)}&hl=es-419&gl=US&ceid=US:es-419`]
+      : ['https://news.google.com/rss?hl=es-419&gl=US&ceid=US:es-419', 'https://feeds.bbci.co.uk/mundo/rss.xml'];
+    for (const url of urls) {
+      try {
+        const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(10000) });
+        if (!r.ok) continue;
+        const items = parsearRss(await r.text());
+        if (items.length) { cacheNoticias.set(clave, { t: Date.now(), items }); return items; }
+      } catch {}
+    }
+    return [];
+  }
+  const LANGS = ['es', 'en', 'pt', 'fr', 'it', 'de', 'ja', 'ko', 'ru', 'ar', 'zh', 'hi', 'tr', 'nl', 'pl'];
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // RECORDATORIOS
+  // ═════════════════════════════════════════════════════════════════════════
+  function parseDuracion(s) {
+    if (!/^(\d+[dhms])+$/i.test(s || '')) return null;
+    let ms = 0;
+    for (const m of s.matchAll(/(\d+)([dhms])/gi)) ms += Number(m[1]) * { d: 864e5, h: 36e5, m: 6e4, s: 1e3 }[m[2].toLowerCase()];
+    return ms;
+  }
+  async function revisarRecordatorios() {
+    const ahora = Date.now();
+    const vencidos = ext.recordatorios.filter((r) => r.at <= ahora && socks.has(r.bot));
+    if (!vencidos.length) return;
+    ext.recordatorios = ext.recordatorios.filter((r) => !vencidos.includes(r));
+    guardarExt();
+    for (const r of vencidos) {
+      try {
+        const retraso = ahora - r.at > 60000 ? ` _(con ${tiempo(ahora - r.at)} de retraso)_` : '';
+        await socks.get(r.bot).sendMessage(r.chat, { text: `⏰ @${numDe(r.jid)} *Recordatorio:* ${r.texto}${retraso}`, mentions: [r.jid] });
+      } catch (e) { console.error('[recordar]', e.message); }
+    }
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // ANTILINK + XP  (se ejecuta con CADA mensaje de texto)
+  // ═════════════════════════════════════════════════════════════════════════
+  const RE_LINK = /(?:https?:\/\/|www\.)\S+|chat\.whatsapp\.com\/\S+|\bwa\.me\/\S+|\b[a-z0-9-]{2,}\.(?:com|net|org|io|me|gg|xyz|info|tk|ml|ly|cc|link|site|online|shop)\b\S*/i;
+
+  // Devuelve true si el mensaje fue borrado (el bot debe ignorarlo)
+  async function alMensaje({ sock, msg, from, texto }) {
+    try {
+      if (msg.key.fromMe) return false;
+      const sJid = jidEmisor(sock, msg);
+      const id = await idDe(sock, from, sJid);
+      if (!id) return false;
+
+      // Antilink
+      const g = ext.grupos[from];
+      if (from.endsWith('@g.us') && g?.antilink && RE_LINK.test(texto) && id !== OWNER_NUM) {
+        const { admin, botAdmin } = await permisosGrupo(sock, from, sJid);
+        if (!admin && botAdmin) {
+          await sock.sendMessage(from, { delete: msg.key });
+          if (g.antilink === 'kick') {
+            await sock.groupParticipantsUpdate(from, [sJid], 'remove');
+            await sock.sendMessage(from, { text: `🚫 @${numDe(sJid)} fue expulsado por enviar enlaces.`, mentions: [sJid] });
+          } else {
+            await sock.sendMessage(from, { text: `🚫 @${numDe(sJid)} no se permiten enlaces en este grupo.`, mentions: [sJid] });
+          }
+          return true;
+        }
+      }
+
+      // XP por mensaje (cooldown 25 s)
+      const u = user(id, msg.pushName, sJid);
+      if (Date.now() - u.ultXp > 25000) {
+        u.ultXp = Date.now();
+        const aviso = darXp(u, rnd(5, 15));
+        guardarEco();
+        if (aviso) await sock.sendMessage(from, { text: `@${numDe(sJid)} ${aviso}`, mentions: [sJid] }, { quoted: msg });
+      }
+    } catch (e) { console.error('[extras.alMensaje]', e.message); }
+    return false;
+  }
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // COMANDOS
+  // ═════════════════════════════════════════════════════════════════════════
+  const C = {};
+  const alias = (nombres, fn) => { for (const n of nombres.split(' ')) C[n] = fn; };
+
+  alias('balance bal cartera dinero', async (c) => {
+    const id = c.objetivo || c.yo;
+    const u = user(id);
+    await c.enviar(`💰 *Cartera de ${nombreDe(id)}*\n\n👛 Cartera: ${fmt(u.cartera)} ${MONEDA}\n🏦 Banco: ${fmt(u.banco)} ${MONEDA}\n📊 Total: *${fmt(u.cartera + u.banco)}* ${MONEDA}`);
+  });
+
+  alias('daily diario', async (c) => {
+    const cd = 24 * 3600e3, u = c.u, ahora = Date.now();
+    if (ahora - u.ultDaily < cd) return c.reply(`⏳ Ya reclamaste tu recompensa diaria.\nVuelve en *${tiempo(cd - (ahora - u.ultDaily))}*.`);
+    u.racha = ahora - u.ultDaily < 2 * cd ? u.racha + 1 : 1;
+    u.ultDaily = ahora;
+    const premio = 500 + Math.min(u.racha, 30) * 50;
+    u.cartera += premio;
+    const lvl = darXp(u, 30);
+    guardarEco();
+    await c.reply(`🎁 *Recompensa diaria:* +${fmt(premio)} ${MONEDA}\n🔥 Racha: ${u.racha} día(s)${lvl ? '\n' + lvl : ''}`);
+  });
+
+  alias('trabajar work chambear', async (c) => {
+    const cd = 30 * 60e3, u = c.u, ahora = Date.now();
+    if (ahora - u.ultTrabajo < cd) return c.reply(`⏳ Estás cansado. Puedes volver a trabajar en *${tiempo(cd - (ahora - u.ultTrabajo))}*.\n💡 Una poción reinicia el tiempo.`);
+    u.ultTrabajo = ahora;
+    let bonus = 1 + u.nivel * 0.02;
+    if (tiene(u, 'laptop')) bonus += 0.6; else if (tiene(u, 'pala')) bonus += 0.2;
+    const ganancia = Math.floor(rnd(150, 400) * bonus);
+    u.cartera += ganancia;
+    const lvl = darXp(u, 20);
+    guardarEco();
+    await c.reply(`💼 Trabajaste como *${pick(TRABAJOS)}* y ganaste *${fmt(ganancia)}* ${MONEDA}${bonus > 1.3 ? ' (con bonus de herramientas/nivel)' : ''}${lvl ? '\n' + lvl : ''}`);
+  });
+
+  alias('crimen crime', async (c) => {
+    const cd = 60 * 60e3, u = c.u, ahora = Date.now();
+    if (ahora - u.ultCrimen < cd) return c.reply(`🚔 La policía te vigila. Espera *${tiempo(cd - (ahora - u.ultCrimen))}*.`);
+    u.ultCrimen = ahora;
+    if (Math.random() < 0.5) {
+      const g = rnd(300, 900); u.cartera += g; u.ganado += g; guardarEco();
+      return c.reply(`🦹 Tu crimen salió bien: *+${fmt(g)}* ${MONEDA}`);
+    }
+    const p = Math.min(u.cartera, rnd(200, 500)); u.cartera -= p; u.perdido += p; guardarEco();
+    await c.reply(`🚨 Te atraparon y pagaste una multa de *${fmt(p)}* ${MONEDA}`);
+  });
+
+  alias('apostar bet', async (c) => {
+    const u = c.u, ahora = Date.now();
+    const cant = cantidadArg(c.args[0], u.cartera);
+    if (!c.args[0]) return c.reply(`🎰 Uso: ${PREFIX}apostar <cantidad|all|mitad>`);
+    if (!(cant >= 10)) return c.reply('❌ La apuesta mínima es 10.');
+    if (cant > u.cartera) return c.reply(`❌ No tienes tanto en la cartera (${fmt(u.cartera)} ${MONEDA}).`);
+    if (ahora - u.ultApuesta < 8000) return c.reply('⏳ Espera unos segundos entre apuestas.');
+    u.ultApuesta = ahora;
+    const chance = u.trebol ? 0.65 : 0.45;
+    const uso = u.trebol; u.trebol = false;
+    if (Math.random() < chance) {
+      u.cartera += cant; u.ganado += cant; guardarEco();
+      return c.reply(`🎰 ¡Ganaste! *+${fmt(cant)}* ${MONEDA}${uso ? ' 🍀' : ''}\n👛 Cartera: ${fmt(u.cartera)}`);
+    }
+    u.cartera -= cant; u.perdido += cant; guardarEco();
+    await c.reply(`🎰 Perdiste *${fmt(cant)}* ${MONEDA}${uso ? ' (el trébol no alcanzó 🍀)' : ''}\n👛 Cartera: ${fmt(u.cartera)}`);
+  });
+
+  alias('slots tragamonedas', async (c) => {
+    const u = c.u, ahora = Date.now();
+    const cant = cantidadArg(c.args[0], u.cartera);
+    if (!c.args[0]) return c.reply(`🎰 Uso: ${PREFIX}slots <cantidad|all|mitad>`);
+    if (!(cant >= 10)) return c.reply('❌ La apuesta mínima es 10.');
+    if (cant > u.cartera) return c.reply(`❌ No tienes tanto en la cartera (${fmt(u.cartera)} ${MONEDA}).`);
+    if (ahora - u.ultApuesta < 8000) return c.reply('⏳ Espera unos segundos entre apuestas.');
+    u.ultApuesta = ahora;
+    const S = ['🍒', '🍋', '🔔', '⭐', '💎', '7️⃣'];
+    const r = [pick(S), pick(S), pick(S)];
+    let mult = 0;
+    if (r[0] === r[1] && r[1] === r[2]) mult = 10;
+    else if (r[0] === r[1] || r[1] === r[2] || r[0] === r[2]) mult = 1.5;
+    const neto = Math.floor(cant * mult) - cant;
+    u.cartera += neto;
+    if (neto > 0) u.ganado += neto; else u.perdido += -neto;
+    guardarEco();
+    await c.reply(`🎰 [ ${r.join(' | ')} ]\n\n${mult === 10 ? '🎉 *¡JACKPOT!*' : mult ? '✨ Par: ganas' : '💀 Nada'} → ${neto >= 0 ? '+' : ''}${fmt(neto)} ${MONEDA}\n👛 Cartera: ${fmt(u.cartera)}`);
+  });
+
+  alias('depositar dep', async (c) => {
+    const u = c.u, cant = cantidadArg(c.args[0], u.cartera);
+    if (!(cant > 0) || cant > u.cartera) return c.reply(`🏦 Uso: ${PREFIX}depositar <cantidad|all>  (tienes ${fmt(u.cartera)} en la cartera)`);
+    u.cartera -= cant; u.banco += cant; guardarEco();
+    await c.reply(`🏦 Depositaste *${fmt(cant)}* ${MONEDA}. En el banco no te pueden robar.`);
+  });
+  alias('retirar ret', async (c) => {
+    const u = c.u, cant = cantidadArg(c.args[0], u.banco);
+    if (!(cant > 0) || cant > u.banco) return c.reply(`🏦 Uso: ${PREFIX}retirar <cantidad|all>  (tienes ${fmt(u.banco)} en el banco)`);
+    u.banco -= cant; u.cartera += cant; guardarEco();
+    await c.reply(`🏦 Retiraste *${fmt(cant)}* ${MONEDA}.`);
+  });
+
+  alias('transferir dar pagar', async (c) => {
+    if (!c.objetivo) return c.reply(`💸 Uso: ${PREFIX}transferir @usuario <cantidad>`);
+    if (c.objetivo === c.yo) return c.reply('❌ No puedes enviarte dinero a ti mismo.');
+    const u = c.u, cant = cantidadArg(c.args.find((a) => /^(\d|all|todo|mitad)/i.test(a)), u.cartera);
+    if (!(cant > 0) || cant > u.cartera) return c.reply('❌ Cantidad inválida o insuficiente en tu cartera.');
+    const t = user(c.objetivo, null, c.objetivoJid);
+    u.cartera -= cant; t.cartera += cant; guardarEco();
+    await c.enviar(`💸 @${numDe(c.jid)} le envió *${fmt(cant)}* ${MONEDA} a @${numDe(c.objetivoJid)}`, [c.jid, c.objetivoJid]);
+  });
+
+  alias('robar rob', async (c) => {
+    if (!c.objetivo) return c.reply(`🥷 Uso: ${PREFIX}robar @usuario`);
+    if (c.objetivo === c.yo) return c.reply('❌ No puedes robarte a ti mismo.');
+    const cd = 60 * 60e3, u = c.u, ahora = Date.now();
+    if (ahora - u.ultRobo < cd) return c.reply(`🥷 Estás escondido. Espera *${tiempo(cd - (ahora - u.ultRobo))}*.`);
+    const t = user(c.objetivo, null, c.objetivoJid);
+    if (t.cartera < 200) return c.reply('❌ Esa persona tiene muy poco en la cartera, no vale la pena.');
+    u.ultRobo = ahora;
+    if (tiene(t, 'candado')) {
+      quitar(t, 'candado'); guardarEco();
+      return c.enviar(`🔒 @${numDe(c.objetivoJid)} tenía un candado. ¡Tu robo falló y el candado se rompió!`, [c.objetivoJid]);
+    }
+    if (Math.random() < 0.4) {
+      const botin = Math.floor(t.cartera * (rnd(10, 30) / 100));
+      t.cartera -= botin; u.cartera += botin; guardarEco();
+      return c.enviar(`🥷 Le robaste *${fmt(botin)}* ${MONEDA} a @${numDe(c.objetivoJid)}`, [c.objetivoJid]);
+    }
+    const multa = Math.min(u.cartera, rnd(100, 300)); u.cartera -= multa; guardarEco();
+    await c.reply(`🚔 Te atraparon intentando robar y pagaste *${fmt(multa)}* ${MONEDA}.`);
+  });
+
+  alias('tienda shop', async (c) => {
+    const l = Object.entries(ITEMS).map(([k, v]) => `• *${k}* — ${fmt(v.precio)} ${MONEDA}\n   ${v.desc}`).join('\n');
+    await c.reply(`🛒 *TIENDA*\n\n${l}\n\n💡 ${PREFIX}comprar <item> [cantidad]\n💡 ${PREFIX}vender <item> [cantidad] (50% del precio)`);
+  });
+  alias('comprar buy', async (c) => {
+    const it = (c.args[0] || '').toLowerCase(), n = Math.max(1, Math.floor(Number(c.args[1]) || 1));
+    if (!ITEMS[it]) return c.reply(`❌ Ese item no existe. Mira la ${PREFIX}tienda.`);
+    const total = ITEMS[it].precio * n, u = c.u;
+    if (u.cartera < total) return c.reply(`❌ Necesitas ${fmt(total)} ${MONEDA} y tienes ${fmt(u.cartera)}.`);
+    u.cartera -= total; u.inv[it] = (u.inv[it] || 0) + n; guardarEco();
+    await c.reply(`✅ Compraste *${n}x ${it}* por ${fmt(total)} ${MONEDA}.`);
+  });
+  alias('vender sell', async (c) => {
+    const it = (c.args[0] || '').toLowerCase(), u = c.u;
+    if (!ITEMS[it] || !tiene(u, it)) return c.reply('❌ No tienes ese item.');
+    const n = Math.min(u.inv[it], Math.max(1, Math.floor(Number(c.args[1]) || 1)));
+    const total = Math.floor(ITEMS[it].precio * 0.5) * n;
+    quitar(u, it, n); u.cartera += total; guardarEco();
+    await c.reply(`💱 Vendiste *${n}x ${it}* por ${fmt(total)} ${MONEDA}.`);
+  });
+  alias('inventario inv mochila', async (c) => {
+    const u = c.objetivo ? user(c.objetivo) : c.u;
+    const l = Object.entries(u.inv).map(([k, v]) => `• ${k} x${v}`).join('\n');
+    await c.reply(`🎒 *Inventario*\n\n${l || '(vacío)'}`);
+  });
+  alias('usar use', async (c) => {
+    const it = (c.args[0] || '').toLowerCase(), u = c.u;
+    if (!ITEMS[it] || !tiene(u, it)) return c.reply('❌ No tienes ese item.');
+    if (it === 'pocion') { quitar(u, it); u.ultTrabajo = 0; guardarEco(); return c.reply('🧪 ¡Te sientes con energías! Ya puedes volver a !trabajar.'); }
+    if (it === 'trebol') { if (u.trebol) return c.reply('🍀 Ya tienes un trébol activo.'); quitar(u, it); u.trebol = true; guardarEco(); return c.reply('🍀 Tu próxima apuesta tiene 65% de ganar.'); }
+    await c.reply('ℹ️ Ese item es pasivo, funciona solo mientras lo tengas.');
+  });
+
+  alias('top ranking', async (c) => {
+    const lista = Object.entries(eco.users).map(([id, u]) => ({ id, u, total: u.cartera + u.banco })).sort((a, b) => b.total - a.total).slice(0, 10);
+    if (!lista.length) return c.reply('📉 Todavía no hay datos.');
+    const medallas = ['🥇', '🥈', '🥉'];
+    await c.reply(`🏆 *TOP 10 MÁS RICOS*\n\n${lista.map((x, i) => `${medallas[i] || `${i + 1}.`} ${nombreDe(x.id)} — ${fmt(x.total)} ${MONEDA} (Nv ${x.u.nivel})`).join('\n')}`);
+  });
+
+  alias('perfil nivel nivel xp', async (c) => {
+    const id = c.objetivo || c.yo, u = user(id);
+    const sig = xpDe(u.nivel + 1), act = xpDe(u.nivel);
+    const prog = Math.min(10, Math.floor(((u.xp - act) / (sig - act)) * 10));
+    await c.reply(`👤 *${nombreDe(id)}* ${tiene(u, 'medalla') ? '🏅' : ''}\n\n⭐ Nivel ${u.nivel}\n📈 XP: ${fmt(u.xp)}/${fmt(sig)}\n[${'█'.repeat(prog)}${'░'.repeat(10 - prog)}]\n\n💰 Total: ${fmt(u.cartera + u.banco)} ${MONEDA}\n🔥 Racha daily: ${u.racha}\n📊 Ganado: ${fmt(u.ganado)} | Perdido: ${fmt(u.perdido)}`);
+  });
+
+  // Administración de la economía (solo dueño)
+  alias('addcoins quitarcoins reseteco', async (c) => {
+    if (!c.esOwnerGlobal) return c.reply('❌ Solo el dueño principal.');
+    const id = c.objetivo || c.yo, u = user(id, null, c.objetivoJid);
+    if (c.command === 'reseteco') { delete eco.users[id]; guardarEco(); return c.reply('♻️ Economía de ese usuario reiniciada.'); }
+    const n = Math.floor(Number(c.args.find((a) => /^\d+$/.test(a)))); 
+    if (!(n > 0)) return c.reply(`Uso: ${PREFIX}${c.command} @usuario <cantidad>`);
+    u.cartera = Math.max(0, u.cartera + (c.command === 'addcoins' ? n : -n)); guardarEco();
+    await c.reply(`✅ Listo. Cartera actual: ${fmt(u.cartera)} ${MONEDA}`);
+  });
+
+  // ── Ahorcado ──
+  alias('ahorcado hangman', async (c) => {
+    let j = juegos.get(c.from);
+    if (j && Date.now() - j.t > 10 * 60e3) { juegos.delete(c.from); j = null; }
+    const arg = sinAcentos((c.args[0] || '').toLowerCase());
+    if (!j) {
+      j = { palabra: pick(PALABRAS), aciertos: new Set(), fallos: new Set(), vidas: 6, t: Date.now() };
+      juegos.set(c.from, j);
+      return c.reply(`🎮 *AHORCADO* (${j.palabra.length} letras)\n\n${estadoHorca(j)}\n\n✏️ Usa ${PREFIX}ahorcado <letra> o ${PREFIX}ahorcado <palabra completa>.`);
+    }
+    if (!arg) return c.reply(estadoHorca(j));
+    j.t = Date.now();
+    const gana = async () => {
+      const premio = 150 + j.vidas * 50;
+      c.u.cartera += premio; const lvl = darXp(c.u, 25); guardarEco(); juegos.delete(c.from);
+      await c.reply(`🎉 ¡Ganaste! La palabra era *${j.palabra.toUpperCase()}*\n💰 Premio: +${fmt(premio)} ${MONEDA}${lvl ? '\n' + lvl : ''}`);
+    };
+    const pierde = async () => { juegos.delete(c.from); await c.reply(`💀 *¡Perdieron!* La palabra era *${j.palabra.toUpperCase()}*\n\n\`\`\`${HORCA[6]}\`\`\``); };
+    if (arg.length > 1) {
+      if (arg === j.palabra) { for (const ch of j.palabra) j.aciertos.add(ch); return gana(); }
+      j.vidas--;
+      if (j.vidas <= 0) return pierde();
+      return c.reply(`❌ Esa no es la palabra.\n\n${estadoHorca(j)}`);
+    }
+    if (!/^[a-zñ]$/.test(arg)) return c.reply('❌ Envía una sola letra.');
+    if (j.aciertos.has(arg) || j.fallos.has(arg)) return c.reply('⚠️ Esa letra ya se usó.');
+    if (j.palabra.includes(arg)) {
+      j.aciertos.add(arg);
+      if ([...j.palabra].every((ch) => j.aciertos.has(ch))) return gana();
+      return c.reply(`✅ ¡Bien!\n\n${estadoHorca(j)}`);
+    }
+    j.fallos.add(arg); j.vidas--;
+    if (j.vidas <= 0) return pierde();
+    await c.reply(`❌ Esa letra no está.\n\n${estadoHorca(j)}`);
+  });
+  alias('rendirse', async (c) => {
+    const j = juegos.get(c.from);
+    if (!j) return c.reply('ℹ️ No hay ahorcado activo.');
+    juegos.delete(c.from);
+    await c.reply(`🏳️ Se rindieron. La palabra era *${j.palabra.toUpperCase()}*.`);
+  });
+
+  // ── Antilink ──
+  alias('antilink', async (c) => {
+    if (!c.from.endsWith('@g.us')) return c.reply('⚠️ Solo funciona en grupos.');
+    const { admin, botAdmin } = await permisosGrupo(c.sock, c.from, c.jid);
+    if (!admin && !c.esOwner) return c.reply('⛔ Solo los admins del grupo pueden usar esto.');
+    const modo = (c.args[0] || '').toLowerCase();
+    const g = (ext.grupos[c.from] = ext.grupos[c.from] || {});
+    if (modo === 'on') g.antilink = 'on';
+    else if (modo === 'kick') g.antilink = 'kick';
+    else if (modo === 'off') g.antilink = false;
+    else return c.reply(`🔗 Antilink: *${g.antilink || 'off'}*\n\nUso: ${PREFIX}antilink on | kick | off\n• on: borra los enlaces y avisa\n• kick: borra y expulsa`);
+    guardarExt();
+    await c.reply(`🔗 Antilink: *${g.antilink || 'off'}*${g.antilink && !botAdmin ? '\n⚠️ Necesito ser admin del grupo para borrar mensajes.' : ''}`);
+  });
+
+  // ── Noticias ──
+  alias('noticias news', async (c) => {
+    const tema = c.q.trim();
+    await c.reply(`📰 \`Buscando noticias${tema ? ' de ' + tema : ''}...\``);
+    const items = await traerNoticias(tema);
+    if (!items.length) return c.reply('❌ No pude obtener noticias ahora. Intenta más tarde.');
+    await c.reply(`📰 *NOTICIAS${tema ? ': ' + tema.toUpperCase() : ''}*\n\n${items.slice(0, 6).map((n, i) => `*${i + 1}.* ${n.titulo}\n🔗 ${n.link}`).join('\n\n')}`.slice(0, 3800));
+  });
+
+  // ── TTS (texto a voz) ──
+  alias('tts voz', async (c) => {
+    let args = [...c.args], lang = 'es';
+    if (args.length > 1 && LANGS.includes(args[0].toLowerCase())) lang = args.shift().toLowerCase();
+    const texto = (args.join(' ') || c.quotedTexto || '').trim();
+    if (!texto) return c.reply(`🗣️ Uso: ${PREFIX}tts <texto>  o  ${PREFIX}tts en <texto>\nIdiomas: ${LANGS.join(', ')}`);
+    const t = texto.slice(0, 200);
+    try {
+      const r = await fetch(`https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${lang}&q=${encodeURIComponent(t)}`, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length < 500) throw new Error('audio vacío');
+      await c.sock.sendMessage(c.from, { audio: buf, mimetype: 'audio/mpeg', ptt: true }, { quoted: c.msg });
+    } catch (e) {
+      console.error('[tts]', e.message);
+      await c.reply('❌ No pude generar el audio ahora.');
+    }
+  });
+
+  // ── Recordatorios ──
+  alias('recordar recordatorio remind', async (c) => {
+    const ms = parseDuracion(c.args[0]);
+    const texto = c.args.slice(1).join(' ').trim();
+    if (!ms || !texto) return c.reply(`⏰ Uso: ${PREFIX}recordar <tiempo> <texto>\nEj: ${PREFIX}recordar 10m sacar la basura\nEj: ${PREFIX}recordar 1h30m reunión\n(s = segundos, m = minutos, h = horas, d = días)`);
+    if (ms < 5000 || ms > 30 * 864e5) return c.reply('❌ El tiempo debe estar entre 5 segundos y 30 días.');
+    if (ext.recordatorios.filter((r) => r.id === c.yo).length >= 20) return c.reply('❌ Máximo 20 recordatorios activos.');
+    ext.recordatorios.push({ id: c.yo, bot: c.botId, chat: c.from, jid: c.jid, texto: texto.slice(0, 300), at: Date.now() + ms });
+    guardarExt();
+    await c.reply(`✅ Listo, te avisaré en *${tiempo(ms)}*.`);
+  });
+  alias('recordatorios misrecordatorios', async (c) => {
+    const mios = ext.recordatorios.filter((r) => r.id === c.yo).sort((a, b) => a.at - b.at);
+    if (!mios.length) return c.reply('⏰ No tienes recordatorios activos.');
+    await c.reply(`⏰ *Tus recordatorios*\n\n${mios.map((r, i) => `*${i + 1}.* ${r.texto}\n   ⏳ en ${tiempo(Math.max(0, r.at - Date.now()))}`).join('\n\n')}\n\n💡 ${PREFIX}borrarrecordatorio <número>`);
+  });
+  alias('borrarrecordatorio', async (c) => {
+    const mios = ext.recordatorios.filter((r) => r.id === c.yo).sort((a, b) => a.at - b.at);
+    const r = mios[parseInt(c.args[0], 10) - 1];
+    if (!r) return c.reply(`❌ Número inválido. Mira ${PREFIX}recordatorios.`);
+    ext.recordatorios = ext.recordatorios.filter((x) => x !== r); guardarExt();
+    await c.reply('🗑️ Recordatorio eliminado.');
+  });
+
+  // ── Punto de entrada de comandos ──
+  async function comando({ sock, msg, from, command, args, q, reply, contenido, esOwner, esOwnerGlobal, botId }) {
+    const fn = C[command];
+    if (!fn) return false;
+    try {
+      const jid = jidEmisor(sock, msg);
+      const yo = await idDe(sock, from, jid);
+      const ctx = contenido?.extendedTextMessage?.contextInfo
+        || Object.values(contenido || {}).find((v) => v && typeof v === 'object' && v.contextInfo)?.contextInfo;
+      const objetivoJid = ctx?.mentionedJid?.[0] || ctx?.participant || null;
+      const objetivo = objetivoJid ? await idDe(sock, from, objetivoJid) : null;
+      const qm = ctx?.quotedMessage;
+      const quotedTexto = qm?.conversation || qm?.extendedTextMessage?.text || '';
+      const u = user(yo, msg.pushName, jid);
+      const enviar = (text, mentions = []) => sock.sendMessage(from, { text, mentions }, { quoted: msg });
+      await fn({ sock, msg, from, command, args, q, reply, enviar, jid, yo, u, objetivo, objetivoJid, quotedTexto, esOwner, esOwnerGlobal, botId });
+    } catch (e) {
+      console.error(`[extras.${command}]`, e);
+      await reply('❌ Ocurrió un error ejecutando ese comando.');
+    }
+    return true;
+  }
+
+  function iniciar() {
+    eco = leerDoc('economia', { users: {} });
+    if (!eco.users) eco.users = {};
+    ext = leerDoc('extras', {});
+    ext.grupos = ext.grupos || {};
+    ext.recordatorios = ext.recordatorios || [];
+    const t = setInterval(revisarRecordatorios, 15000);
+    if (t.unref) t.unref();
+  }
+  const registrarBot = (botId, sock) => socks.set(botId, sock);
+
+  return { iniciar, registrarBot, alMensaje, comando, flush, _test: { parseDuracion, parsearRss, nivelDe, xpDe, RE_LINK, revisarRecordatorios, getEco: () => eco, getExt: () => ext, C } };
+};
