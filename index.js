@@ -1459,6 +1459,7 @@ sock.ev.on('connection.update', (update) => {
         continue;
       }
       const esSubbot = subBots.has(limpiarNumero('595981123456'));
+      let cold = 10 * 1000 
         if (command === 'cname')
         {
           const datos = leerDatos()
@@ -3487,7 +3488,7 @@ sock.ev.on('connection.update', (update) => {
           ? `🤖 *SUBBOTS (${lista.length}/${MAX_SUBBOTS}):*\n` + lista.map((n) => `• +${n}`).join('\n')
           : '🤖 No hay subbots activos.');
       } 
-      let cold = 10 * 1000 
+      
       else if(command === "reiniciar")
       {
         let ahora = Date.now()
