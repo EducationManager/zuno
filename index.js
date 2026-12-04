@@ -3478,7 +3478,12 @@ try {
           ? `🤖 *SUBBOTS (${lista.length}/${MAX_SUBBOTS}):*\n` + lista.map((n) => `• +${n}`).join('\n')
           : '🤖 No hay subbots activos.');
       }
-
+      else if(command === "randomactivity")
+      {
+        const res = await fetch('https://www.boredapi.com/api/activity')
+        const json = res.json()
+        await sock.sendMessage(from, {text: json.activity})
+      }
       else if(command === "reiniciar")
       {
         let ahora = Date.now()
