@@ -1612,6 +1612,18 @@ sock.ev.on('connection.update', (update) => {
             await reply('⚡ *_Utilities_* ⚡\n\n❌ El link es incorrecto');
             continue;
           }
+          try {
+            await reply('⏳ `Descargando Video/foto` ⏳');
+            const res = await fetch(`https://tikwm.com/api/?url=${encodeURIComponent(q)}&hd=1`, {
+              headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' }
+            });
+            if (!res.ok) throw new Error('Error consultando Tikwm');
+            const json = await res.json();
+
+            if (json.code !== 0 || !json.data?.play) {
+              await reply('⚡ *_Utilities_* ⚡\n\n❌ Ocurrió un error al descargar el video, inténtalo más tarde.');
+              continue;
+            }
 
           try {
             await reply('⏳ `Descargando Video/foto` ⏳');
