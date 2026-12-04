@@ -3485,8 +3485,11 @@ sock.ev.on('connection.update', (update) => {
       } 
       else if(command === "reiniciar")
       {
-        if(msg.from !== "595976263095@s.whatsapp.net")
+        rawJid = msg.key.participant || msg.key.remoteJid || '';
+        const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
+        if (!(msg.key.fromMe || senderNum === OWNER_NUM))
         {
+        
           await reply("Solo el dueño del bot/subbot puede utilizar este comando.")
           continue
         }
