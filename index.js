@@ -22,11 +22,8 @@ if (process.env.RENDER_EXTERNAL_URL) {
   setInterval(() => fetch(process.env.RENDER_EXTERNAL_URL).catch(() => {}), 10 * 60 * 1000);
 }
 
-
-
 const ffmpeg = require('fluent-ffmpeg');
 const ffmpegPath = require('ffmpeg-static');
-
 
 const {
   default: makeWASocket,
@@ -83,6 +80,10 @@ const MAX_SUBBOTS = 10;
 const subBots = new Map(); // numero -> { sock }
 const limpiarNumero = (n) => String(n || '').replace(/\D/g, '');
 
+// ── Dueño principal (solo dígitos) ───────────────────────────────────────────
+const OWNER_NUM = '595976263095';
+const numDe = (jid = '') => String(jid).split('@')[0].split(':')[0].replace(/\D/g, '');
+
 // ── MongoDB: datos y sesiones persistentes (Render borra el disco al reiniciar) ──
 // Define la variable de entorno MONGODB_URI en Render. Sin ella se usan archivos locales.
 const MONGODB_URI = process.env.MONGODB_URI || '';
@@ -136,6 +137,25 @@ const leerDatos = () => leerDoc('datos', {});
 const guardarDatos = (d) => guardarDoc('datos', d);
 const leer = () => leerDoc('tratos', { tratos: {} });          // tratos (antes DB.js / nedb)
 const guardar = (db) => guardarDoc('tratos', db);
+
+// ── Ajustes por bot (principal o cada subbot) + interruptor GLOBAL ───────────
+// datos.globalOff        -> true = TODOS los bots apagados (anti-spam)
+// datos.bots[botId]      -> { activo, bienvenida } propios de cada bot
+function getAjustes(botId) {
+  const d = leerDatos();
+  return {
+    globalOff: !!d.globalOff,
+    activo: true,
+    bienvenida: true,
+    ...(d.bots?.[botId] || {})
+  };
+}
+function setAjuste(botId, cambios) {
+  const d = leerDatos();
+  d.bots = d.bots || {};
+  d.bots[botId] = { activo: true, bienvenida: true, ...(d.bots[botId] || {}), ...cambios };
+  guardarDatos(d);
+}
 
 // Sesión de WhatsApp en MongoDB (equivalente a useMultiFileAuthState), pensada para ser RÁPIDA:
 //  • Al conectar se carga TODA la sesión en memoria una sola vez: leer una clave después no toca la red.
@@ -289,15 +309,6 @@ async function crearSubBot(numero, onCode) {
   await leonBotStart({ sessionDir: path.join(SUBBOTS_DIR, `sub-${numero}`), numero, esSub: true, onCode });
 }
 
-const esSubbot = subBots.has(limpiarNumero('595981123456'));
-
-let name_bot = null
-if(esSubbot)
-{
-  bot_name = leerbot.subbotname
-}
-
-
 async function eliminarSubBot(numero) {
   numero = limpiarNumero(numero);
   const dir = path.join(SUBBOTS_DIR, `sub-${numero}`);
@@ -309,6 +320,9 @@ async function eliminarSubBot(numero) {
   }
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
   await borrarSesionMongo(`sub-${numero}`);
+  // limpiar ajustes propios del subbot
+  const d = leerDatos();
+  if (d.bots?.[`sub-${numero}`]) { delete d.bots[`sub-${numero}`]; guardarDatos(d); }
   return !!entrada;
 }
 
@@ -946,8 +960,6 @@ async function verificarPermisosGrupo(sock, from, senderJid) {
   const ownerJid = meta.owner || ownerParticipant?.id || '';
   const ownerNum = normalizarNumeroJid(ownerJid);
 
-  
-
   const botLidNum = normalizarNumeroJid(sock.user?.lid || '');
   const coincide = (p, num) =>
     !!num && [p.id, p.lid, p.phoneNumber].filter(Boolean).map(normalizarNumeroJid).includes(num);
@@ -960,7 +972,7 @@ async function verificarPermisosGrupo(sock, from, senderJid) {
   }
 
   const esAdminGrupo = !!senderPart?.admin || (ownerNum && senderNum === ownerNum);
-  const esDuenoBot = senderNum === '595976263095';
+  const esDuenoBot = senderNum === OWNER_NUM;
   if (!esAdminGrupo && !esDuenoBot) {
     return { ok: false, error: '⛔ Solo los administradores del grupo pueden usar este comando.' };
   }
@@ -1207,6 +1219,7 @@ async function comandoSaudio({ sock, msg, from, reply }) {
 async function leonBotStart(opts = {}) {
   const { sessionDir = 'auth_info_baileys', numero = null, esSub = false, onCode = null } = opts;
   const etiqueta = esSub ? `SUBBOT ${numero}` : 'LEON BOT';
+  const botId = esSub ? `sub-${numero}` : 'principal'; // clave de los ajustes propios de este bot
 
   console.log(`▶️ Iniciando ${etiqueta}...`);
   const { state, saveCreds } = await usarAuthState(sessionDir);
@@ -1275,12 +1288,9 @@ async function leonBotStart(opts = {}) {
     }, 3000);
   }
 
-
-
-
-sock.ev.on('connection.update', (update) => {
-  const { connection, lastDisconnect, qr } = update;
-  if (connection) console.log(`[${etiqueta}] connection = ${connection}`);
+  sock.ev.on('connection.update', (update) => {
+    const { connection, lastDisconnect, qr } = update;
+    if (connection) console.log(`[${etiqueta}] connection = ${connection}`);
 
     if (qr && !esSub && USAR_QR) {
       ultimoQR = qr;
@@ -1324,9 +1334,7 @@ sock.ev.on('connection.update', (update) => {
       console.log('Reconectando...');
       setTimeout(() => leonBotStart({ ...opts, onCode: null }).catch((e) => console.error('reconexión:', e)), 3000);
     }
-    });
-  const bienvenida = leerDatos()
-  
+  });
 
   // ── BIENVENIDA AUTOMÁTICA EN GRUPOS ────────────────────────────────────────
   sock.ev.on('group-participants.update', async (evento) => {
@@ -1334,6 +1342,10 @@ sock.ev.on('connection.update', (update) => {
     try {
       const { id: groupJid, participants, action } = evento;
       if (action !== 'add' || !participants?.length) return;
+
+      // Respeta: apagado global, bot apagado y bienvenida desactivada (de ESTE bot)
+      const aj = getAjustes(botId);
+      if (aj.globalOff || !aj.activo || !aj.bienvenida) return;
 
       let nombreGrupo = 'el grupo';
       let totalMiembros = '';
@@ -1378,7 +1390,6 @@ sock.ev.on('connection.update', (update) => {
   // La clave va SOLO en la variable de entorno GROQ_API_KEY (nunca en el código)
   const cliente = process.env.GROQ_API_KEY ? new groq({ apiKey: process.env.GROQ_API_KEY }) : null;
 
-
   let ultimavez = 0
   const coldown = 40 * 1000
   let cold = 10 * 1000
@@ -1408,164 +1419,107 @@ sock.ev.on('connection.update', (update) => {
 
         if (!texto ) continue;
         if(!texto.startsWith(PREFIX)) continue
-        
-
 
         console.log('Usuario:' + ' ' + '`' + `${msg.pushName || 'Desconocido'}` + '`' + ' ' + `Envió: ${texto}`);
-        const numero1 = '595976263095@s.whatsapp.net'
-        
 
         const args = texto.slice(PREFIX.length).trim().split(/\s+/);
         const command = (args.shift() || '').toLowerCase();
         const q = args.join(' ');
-        
-        OWNER_NUM = '595976263095@s.whatsapp.net'
-        
-      if (command === 'setownerbot') {
-        const rawJid = msg.key.participant || msg.key.remoteJid || '';
-        const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
-        const botNum = String(sock.user?.id || '').split('@')[0].split(':')[0].replace(/\D/g, '');
-        const esDueno = msg.key.fromMe || senderNum === OWNER_NUM || (botNum && senderNum === botNum);
 
-        if (!esDueno) {
-          await reply('Solo el dueño del bot puede agregar OWNERs.');
+        // ── Permisos ──────────────────────────────────────────────────────────
+        // esOwnerGlobal: tú (dueño principal). esOwner: dueño de ESTE bot (tú, o el número del subbot).
+        const senderN = numDe(msg.key.participantAlt || msg.key.participant || msg.key.remoteJid);
+        const botN = numDe(sock.user?.id);
+        const owners = (leerDatos().owners || []).map(String);
+        const esOwnerGlobal = senderN === OWNER_NUM || (msg.key.fromMe && !esSub);
+        const esOwner = esOwnerGlobal || !!msg.key.fromMe || (!!botN && senderN === botN) || owners.includes(senderN);
+
+        // Apagado/encendido GLOBAL (anti-spam): solo el dueño principal
+        if (command === 'globaloff' || command === 'globalon') {
+          if (!esOwnerGlobal) { await reply('❌ Solo el dueño principal puede usar esto.'); continue; }
+          const d = leerDatos();
+          d.globalOff = command === 'globaloff';
+          guardarDatos(d);
+          await reply(`🌐 Modo global: *${d.globalOff ? 'TODOS LOS BOTS APAGADOS' : 'TODOS LOS BOTS ENCENDIDOS'}*`);
           continue;
         }
 
-        const numeroW = String(args[0] || '').replace(/\D/g, '');
-        if (!numeroW) {
-          await reply('Debes ingresar un número telefónico.');
+        // Apagado/encendido SOLO de este bot (principal o subbot)
+        if (command === 'activarbot' || command === 'desactivarbot') {
+          if (!esOwner) { await reply('No eres dueño del bot.'); continue; }
+          const on = command === 'activarbot';
+          setAjuste(botId, { activo: on });
+          await reply(`⚡ *_Utilities_* ⚡\n\nBOT STATUS: *${on ? 'ACTIVADO' : 'DESACTIVADO'}*`);
           continue;
         }
 
-        // 1. Leer lo que ya hay en datos.json (o empezar vacío)
-        const datos = leerDatos();
+        // Compuerta: si está apagado (global o este bot) ignora todo lo demás
+        const ajustes = getAjustes(botId);
+        if (ajustes.globalOff || !ajustes.activo) continue;
 
-        // 2. Verificar si existe en WhatsApp (con await, porque onWhatsApp es asíncrono)
-        const [veri] = await sock.onWhatsApp(numeroW);
-        if (!veri?.exists) {
-          await reply('Ese numero no existe.');
+        if (command === 'setownerbot') {
+          if (!esOwnerGlobal) {
+            await reply('Solo el dueño del bot puede agregar OWNERs.');
+            continue;
+          }
+
+          const numeroW = String(args[0] || '').replace(/\D/g, '');
+          if (!numeroW) {
+            await reply('Debes ingresar un número telefónico.');
+            continue;
+          }
+
+          // 1. Leer lo que ya hay en datos.json (o empezar vacío)
+          const datos = leerDatos();
+
+          // 2. Verificar si existe en WhatsApp (con await, porque onWhatsApp es asíncrono)
+          const [veri] = await sock.onWhatsApp(numeroW);
+          if (!veri?.exists) {
+            await reply('Ese numero no existe.');
+            continue;
+          }
+
+          // 3. Guardar el número en la lista de owners sin repetirlo
+          datos.owners = datos.owners || [];
+          if (!datos.owners.includes(numeroW)) {
+            datos.owners.push(numeroW);
+          }
+
+          // 4. Escribir en datos.json
+          guardarDatos(datos);
+
+          await reply(`El numero: ${numeroW} Ha sido añadido correctamente.`);
           continue;
         }
 
-        // 3. Guardar el número en la lista de owners sin repetirlo
-        datos.owners = datos.owners || [];
-        if (!datos.owners.includes(numeroW)) {
-          datos.owners.push(numeroW);
-        }
-
-        // 4. Escribir en datos.json
-        guardarDatos(datos);
-
-        await reply(`El numero: ${numeroW} Ha sido añadido correctamente.`);
-        continue;
-      }
-      const esSubbot = subBots.has(limpiarNumero('595981123456'));
-      let cold = 10 * 1000 
-        if (command === 'cname')
-        {
-          const datos = leerDatos()
-
-
-          if(!q) return reply("Debes ingresar un nombre.")
-          const rawJid = msg.key.participant || msg.key.remoteJid || '';
-          const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
-          const botNum = String(sock.user?.id || '').split('@')[0].split(':')[0].replace(/\D/g, '');
-          const esDueno = msg.key.fromMe || senderNum === OWNER_NUM || (botNum && senderNum === botNum)
-          if(!esDueno ?? !botNum)
-          {
-            await reply("Solo el dueño del bot puede cambiar el nombre.")
-            continue
+        if (command === 'cname') {
+          if (!q) { await reply("Debes ingresar un nombre."); continue; }
+          if (!esOwner) {
+            await reply("Solo el dueño del bot puede cambiar el nombre.");
+            continue;
           }
-          if(esSub)
-          {
-            
-            datos.name[subbot] = q
-        
-            const test = leerDatos()
-            guardarDatos(datos)
-            await reply("✅ El nombre de subbot ha sido cambiado correctamente a: " + test.name[subbot])
-            continue
+          const datos = leerDatos();
+          if (esSub) {
+            datos.subbotname = q;
+            subbot_name = q;
+          } else {
+            datos.name = q;
+            bot_name = q;
           }
-   
-         
-          
-
-          datos.name = q
-          
-          guardarDatos(datos)
-          const prueba = leerDatos()
-          await reply("✅ El nombre ha sido cambiado correctamente a: " + prueba.name)
-
+          guardarDatos(datos);
+          await reply("✅ El nombre ha sido cambiado correctamente a: " + q);
+          continue;
         }
-        if(command === "soy")
-        {
-          
-          if(!esSub)
-          {
-            reply("No eres Suobot")
-
-          }
-          reply("Eres Subbot")
+        if (command === "soy") {
+          await reply(esSub ? "Eres Subbot" : "No eres Subbot");
+          continue;
         }
-        if(command === "owners")
-        {
-          const ownerss = leerDatos()
-          await reply(ownerss.owners)
+        if (command === "owners") {
+          const ownerss = leerDatos();
+          await reply((ownerss.owners || []).join('\n') || '(sin owners)');
+          continue;
         }
-        let activado = true
-        if (command === 'activarbot') {
-          const rawJid = msg.key.participant || msg.key.remoteJid || '';
-          const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
-          const botNum = String(sock.user?.id || '').split('@')[0].split(':')[0].replace(/\D/g, '');
-          const esDueno = msg.key.fromMe || senderNum === OWNER_NUM || (botNum && senderNum === botNum);
-          if(!esDueno)
-          {
-            await reply("No eres dueño del bot.")
-            continue
-          }
-          const datos = leerDatos()
-          
-         
-          datos.status = "activo"
-          guardarDatos(datos)
 
-          activado = true
-          await sock.sendMessage(from, {
-            text: `⚡ *_Utilities_* ⚡\n\nBOT STATUS: *ACTIVADO*'}*`
-          });
-          
-        }
-        if(command === "desactivarbot")
-        {
-          const rawJid = msg.key.participant || msg.key.remoteJid || '';
-          const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
-          const botNum = String(sock.user?.id || '').split('@')[0].split(':')[0].replace(/\D/g, '');
-          const esDueno = msg.key.fromMe || senderNum === OWNER_NUM || (botNum && senderNum === botNum);
-          if(!esDueno)
-          {
-            await reply("No eres dueño del bot.")
-            continue
-          }
-          const leer = leerDatos()
-          leer.status = "desactivado"
-          guardarDatos(leer)
-          await sock.sendMessage(from, {
-            text: `⚡ *_Utilities_* ⚡\n\nBOT STATUS: *DESACTIVADO*`
-          });
-          
-
-        }
-        const leera = leerDatos()
-        if(leera.status === "desactivado")
-        {
-          continue
-        }
-       
-        
-
-
-   
         if (command === 'toimg') {
           try {
               const stickerData = await obtenerSticker(sock, msg, mediaCache);
@@ -1611,7 +1565,7 @@ sock.ev.on('connection.update', (update) => {
           const randomNumber = Math.floor(Math.random() * 10);
           await reply('⏳ Girando ruleta ⏳');
           await reply(`⚡ GAMES ⚡\n\nLa ruleta cayó en el número: *${randomNumber}*`);
-        
+
         } else if (command === 'gsearch') {
           const query = (q || obtenerTextoCitado(contenido)).trim();
           if (!query) {
@@ -1768,44 +1722,20 @@ sock.ev.on('connection.update', (update) => {
             console.error('[tiktok-audio]:', e);
             await reply('⚡ *_Utilities_* ⚡\n\n❌ Error al obtener el audio, inténtalo más tarde.');
           }
-      
-      } 
-      else if(command === "activar-bienvenida")
-      {
-        const leerb = leerDatos()
-        const rawJid = msg.key.participant || msg.key.remoteJid || '';
-        const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
-        const botNum = String(sock.user?.id || '').split('@')[0].split(':')[0].replace(/\D/g, '');
-        const esDueno = msg.key.fromMe || senderNum === OWNER_NUM || (botNum && senderNum === botNum);
-        if(!esDueno ?? !botNum)
-        {
-          reply("Solo el dueñol del bot puedes activar/desactivar la bienvenida")
-          continue
-        }
-        leerb.bienvenida = 'activo'
-        guardarDatos(leerb)
+
       }
-      else if(command === "desactivar-bienvenida")
-      {
-        const leerb = leerDatos()
-        const rawJid = msg.key.participant || msg.key.remoteJid || '';
-        const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
-        const botNum = String(sock.user?.id || '').split('@')[0].split(':')[0].replace(/\D/g, '');
-        const esDueno = msg.key.fromMe || senderNum === OWNER_NUM || (botNum && senderNum === botNum);
-        if(!esDueno ?? !botNum)
-        {
-          reply("Solo el dueñol del bot puedes activar/desactivar la bienvenida")
-          continue
-        }
-        leerb.bienvenida = 'desactivado'
-        guardarDatos(leerb)
+      else if (command === 'activar-bienvenida' || command === 'desactivar-bienvenida') {
+        if (!esOwner) { await reply('Solo el dueño del bot puede activar/desactivar la bienvenida.'); continue; }
+        const on = command === 'activar-bienvenida';
+        setAjuste(botId, { bienvenida: on });
+        await reply(`👋 Bienvenida *${on ? 'activada' : 'desactivada'}* en este bot.`);
       }
       else if (command === "todos")
       {
-        const numero2 = "595976263095@s.whatsapp.net"
-        if(!numero2) return reply("No eres dueño del bot.")
+        if (!esOwner) return reply("No eres dueño del bot.")
+        let meta;
         try {
-          const meta = await sock.groupMetadata(from);
+          meta = await sock.groupMetadata(from);
         } catch(e)
         {
           return reply(`⚡ *_Utilities_* ⚡\n\nDebes usar este comando en un grupo(Solo si eres dueño del bot)`)
@@ -1823,13 +1753,12 @@ sock.ev.on('connection.update', (update) => {
         } else if (command === 'tiktok') {
           const ctx = contenido.extendedTextMessage?.contextInfo;
           const quoteado = ctx?.quotedMessage
-        
 
           if (!q) {
             await reply('⚡ *_Utilities_* ⚡\n\n❌ Uso: !tiktok <URL>');
             continue;
           }
-         
+
           else if (!/tiktok\.com/i.test(q))
           {
             await reply('⚡ *_Utilities_* ⚡\n\n❌ El link es incorrecto');
@@ -1949,7 +1878,7 @@ sock.ev.on('connection.update', (update) => {
 
           const encabezado =
             `┏━━━━━━━━━━━━━━━━━━━┓\n` +
-            `      ${bot_name}\n` +
+            `      ${esSub ? (subbot_name || bot_name) : bot_name}\n` +
             `                        🟢\n` +
             `┗━━━━━━━━━━━━━━━━━━━┛\n\n` +
             '> ¡Hola!' + `${nombre}` + '> 👋\nMira todos los comandos disponibles.\n' +
@@ -2119,11 +2048,11 @@ sock.ev.on('connection.update', (update) => {
             ]) +
             seccion('🔒  𝗗𝗨𝗘Ñ𝗢 𝗗𝗘𝗟 𝗕𝗢𝗧', [
               '*!todos* (menciona a todos)',
-              '*!activarbot* / *!desactivarbot*'
+              '*!activarbot* / *!desactivarbot* (solo este bot)',
+              '*!activar-bienvenida* / *!desactivar-bienvenida*',
+              '*!globaloff* / *!globalon* (todos los bots, solo dueño principal)',
+              '*!cname* <nombre>'
             ]);
-
-          
-
 
           try {
             await sock.sendMessage(from, {
@@ -2135,20 +2064,14 @@ sock.ev.on('connection.update', (update) => {
             console.error('[menu gif]:', e.message);
             await sock.sendMessage(from, { text: encabezado });
           }
-          
 
-          } else if(command === "ping")
-          {
-            const ahora = Date.now()
-            await reply(`Pong!: ${Date.now() - ahora} MS`)
-        }  else if (command === 'dog') {
+        } else if (command === 'dog') {
           const res = await fetch('https://dog.ceo/api/breeds/image/random');
           const json = await res.json();
           await sock.sendMessage(from, {
             image: { url: json.message },
             caption: '> Un Perro'
           }, { quoted: msg });
-
 
         } else if(command === 'asistente')
         {
@@ -2171,7 +2094,6 @@ sock.ev.on('connection.update', (update) => {
           await reply(chat.choices[0].message.content)
 
         }
-
 
         else if (command === 'imagen' || command === 'image')
         {
@@ -2432,8 +2354,8 @@ sock.ev.on('connection.update', (update) => {
             caption,
             mentions: conMencion ? [autorJid, mencion] : [autorJid]
           }, { quoted: msg });
-        } else if (command === 'oraculo') 
-        { 
+        } else if (command === 'oraculo')
+        {
 
           if (!q) {
             await reply('⚡ *_GAMES_* ⚡\n\nEl comando es: !oraculo <tu-pregunta>');
@@ -2471,7 +2393,6 @@ sock.ev.on('connection.update', (update) => {
           const mencionados = ctx?.mentionedJid || [];
           const autorJid = msg.key.participant || msg.key.remoteJid;
 
-      
           const nuevoTrato = {
             id: Date.now(),
             creador: autorJid,
@@ -2480,8 +2401,11 @@ sock.ev.on('connection.update', (update) => {
             fecha: new Date().toLocaleDateString('es-ES')
           };
 
+          const db = leer();
+          db.tratos = db.tratos || {};
+          db.tratos[from] = db.tratos[from] || [];
           db.tratos[from].push(nuevoTrato);
-          
+          guardar(db);
 
           await sock.sendMessage(from, {
             text: `⚡ *_Utilities_* ⚡\n\n🤝 *Trato guardado (#${db.tratos[from].length})*\n\n📝 *Detalle:* ${q}\n👤 *Registrado por:* @${autorJid.split('@')[0]}`,
@@ -2557,7 +2481,6 @@ sock.ev.on('connection.update', (update) => {
             await reply('⚡ *_Utilities_* ⚡\n\n❌ Envía una imagen o video, o responde a uno con !s');
             continue;
           }
-
 
           const esVideo = tipo === 'videoMessage';
           const info = targetMsg[tipo];
@@ -2905,7 +2828,7 @@ sock.ev.on('connection.update', (update) => {
               await reply('❌ Error al consultar Wikipedia.');
             }
 
-        } 
+        }
         else if (command === 'github-buscar') {
             if (!q) { await reply('🔎 Usa: `!github-buscar nombre o tema`\nEj: `!github-buscar whatsapp bot baileys`'); continue; }
 
@@ -2936,7 +2859,7 @@ sock.ev.on('connection.update', (update) => {
             } catch (e) {
               await reply(`❌ Error: ${e.message}`);
             }
-          
+
         } else if (command === 'getaudio' || command === 'extraeraudio') {
           try {
             const ctx = contextoDe(msg);
@@ -2984,7 +2907,7 @@ sock.ev.on('connection.update', (update) => {
           } catch (e) {
             console.error('[getaudio]:', e);
             await reply(`❌ ${e.message || 'No pude extraer el audio de este sticker.'}`);
-          }          
+          }
 
         }
         else if(command === "guardarnumero")
@@ -2996,15 +2919,15 @@ sock.ev.on('connection.update', (update) => {
           }
           else if(command === "ver")
             {
-              const leer = leerDoc('numero', { number: '' })
-              await reply(leer['number'] || '(vacío)')
+              const leerN = leerDoc('numero', { number: '' })
+              await reply(leerN['number'] || '(vacío)')
             } else if (command === 'tovid') {
           try {
             const stickerData = await obtenerSticker(sock, msg, mediaCache);
             if (!stickerData) {
               await reply('🎬 Responde a un sticker animado con `!tovid` para pasarlo a MP4.');
               continue;
-            } 
+            }
             await reply(" ⏳ `Convirtiendo sticker a video` ⏳")
 
             const mp4Buffer = await stickerAVideo(stickerData.buffer);
@@ -3180,7 +3103,7 @@ sock.ev.on('connection.update', (update) => {
         if (!/^[0-9a-fA-F]{6}$/.test(hex)) return reply('🎨 Usa: `!color #ff5500`');
         const r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), b = parseInt(hex.slice(4, 6), 16);
         await reply(`🎨 *HEX:* #${hex.toUpperCase()}\n🖥️ *RGB:* rgb(${r}, ${g}, ${b})`);
-      
+
       } else if (
           [
             'kick', 'ban', 'add',
@@ -3239,7 +3162,7 @@ sock.ev.on('connection.update', (update) => {
               else if(status === '409')
               {
                 await sock.sendMessage(from, { text: `❌ El numero: @${numeroLimpio}, ya está en el grupo`, mentions: [jidNuevo] })
-              
+
               } else {
                 await reply(`⚠️ No se pudo agregar al número (código: ${status || 'desconocido'}).`);
               }
@@ -3305,7 +3228,6 @@ sock.ev.on('connection.update', (update) => {
               await sock.groupUpdateDescription(from, desc);
               await reply('✅ Descripción del grupo actualizada.');
 
-          
             } else if (command === 'del') {
               const ctxDel = contenido.extendedTextMessage?.contextInfo;
               if (!ctxDel?.stanzaId) {
@@ -3324,13 +3246,6 @@ sock.ev.on('connection.update', (update) => {
             } else if (command === 'link') {
               const code = await sock.groupInviteCode(from)
               await reply(`🔗 *Enlace del grupo:*\nhttps://chat.whatsapp.com/${code}`);
-
-            
-            } else if (command === 'editt') {
-              const obtener = obtenerTextoCitado(contenido)
-              if(!obtener) return reply("📌 Debes Responder a un texto para editarlo")
-              await sock.sendMessage(from, {text: `${q}`, edit: obtener.key})
-
 
             } else if (command === 'resetlink') {
               const code = await sock.groupRevokeInvite(from);
@@ -3361,7 +3276,7 @@ sock.ev.on('connection.update', (update) => {
           } catch (e) {
             console.error(`[admin:${command}]:`, e);
             await reply(`❌ Error ejecutando \`!${command}\`: ${e.message || 'permisos insuficientes'}`);
-          } 
+          }
         }
       else if (command === 'ipinfo') {
         const ip = (args[0] || '').trim();
@@ -3400,7 +3315,7 @@ sock.ev.on('connection.update', (update) => {
       } else if (command === 'stats') {
         const mem = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
         const up = Math.floor(process.uptime());
-        await reply(`📊 *${bot_name ?? subbot_name}*\n• *RAM:* ${mem} MB\n• *Uptime:* ${up}s\n• *Node:* ${process.version}`);
+        await reply(`📊 *${esSub ? (subbot_name || bot_name) : bot_name}*\n• *RAM:* ${mem} MB\n• *Uptime:* ${up}s\n• *Node:* ${process.version}`);
       } else if (command === 'chatinfo') {
         if (!from.endsWith('@g.us')) return reply('ℹ️ Este chat es privado.');
         const meta = await sock.groupMetadata(from);
@@ -3409,7 +3324,10 @@ sock.ev.on('connection.update', (update) => {
         if (!from.endsWith('@g.us')) return reply('ℹ️ Solo en grupos.');
         const meta = await sock.groupMetadata(from);
         const admins = meta.participants.filter((p) => p.admin).map((p) => p.id);
-        await reply(`🛡️ *Admins (${admins.length}):*\n${admins.map((id) => `@${id.split('@')[0]}`).join('\n')}`, { mentions: admins });
+        await sock.sendMessage(from, {
+          text: `🛡️ *Admins (${admins.length}):*\n${admins.map((id) => `@${id.split('@')[0]}`).join('\n')}`,
+          mentions: admins
+        }, { quoted: msg });
       } else if (command === 'yo') {
         const jid = msg.key.participant || msg.key.remoteJid;
         await reply(`🪪 *Nombre:* ${msg.pushName || 'N/A'}\n📱 *JID:* \`${jid}\``);
@@ -3479,50 +3397,39 @@ sock.ev.on('connection.update', (update) => {
         } catch (e) {
           await reply(`❌ ${e.message}`);
         }
-      } 
-      else if(command === "clogo")
-      {
-
-      } else if (command === 'subbots') {
-        const rawJid = msg.key.participant || msg.key.remoteJid || '';
-        const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
-        if (!(msg.key.fromMe || senderNum === OWNER_NUM)) { await reply('❌ Solo el dueño puede ver la lista.'); continue; }
+      }
+      else if (command === 'subbots') {
+        if (!esOwnerGlobal) { await reply('❌ Solo el dueño puede ver la lista.'); continue; }
         const lista = [...subBots.keys()];
         await reply(lista.length
           ? `🤖 *SUBBOTS (${lista.length}/${MAX_SUBBOTS}):*\n` + lista.map((n) => `• +${n}`).join('\n')
           : '🤖 No hay subbots activos.');
-      } 
-      
+      }
+
       else if(command === "reiniciar")
       {
         let ahora = Date.now()
         let tiempoPasado1 = ahora - ultimate
         if(tiempoPasado1 < cold)
         {
-          await reply("`Debes esperar 10 segundos para volver a utilizar etse comando.`")
+          await reply("`Debes esperar 10 segundos para volver a utilizar este comando.`")
           continue
         }
         ultimate = ahora
-        
-        rawJid = msg.key.participant || msg.key.remoteJid || '';
-        const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
-        if (!(msg.key.fromMe || senderNum === OWNER_NUM))
+
+        if (!esOwner)
         {
-        
           await reply("`Solo el dueño del bot/subbot puede utilizar este comando.`")
           continue
         }
+        await reply(`${esSub ? (subbot_name || bot_name) : bot_name} ha sido reiniciado.`)
         setTimeout(() => {
           process.exit(1)
         }, 1000)
-        
-        await reply(`${bot_name} ha sido reiniciado.`)
       } else if (command === 'delsubbot') {
         const numeroSub = limpiarNumero(args[0]);
         if (!numeroSub) { await reply('🗑️ Usa: `!delsubbot <numero>`'); continue; }
-        const rawJid = msg.key.participant || msg.key.remoteJid || '';
-        const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
-        if (!(msg.key.fromMe || senderNum === OWNER_NUM || senderNum === numeroSub)) {
+        if (!(esOwnerGlobal || senderN === numeroSub)) {
           await reply('❌ Solo el dueño o el mismo número del subbot pueden eliminarlo.');
           continue;
         }
@@ -3533,12 +3440,10 @@ sock.ev.on('connection.update', (update) => {
       } catch (err) {
         console.error(`Error Con ${bot_name || subbot_name} BOT!:`, err);
       }
-    
+
     }
-})
+  })
 }
-
-
 
 (async () => {
   await conectarMongo();
