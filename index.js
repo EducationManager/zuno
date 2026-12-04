@@ -3510,8 +3510,7 @@ sock.ev.on('connection.update', (update) => {
         setTimeout(() => {
           process.exit(1)
         }, 1000)
-        let ahora = antes - Date.now()
-        if(ahora < 10000)
+        
         await reply(`${bot_name} ha sido reiniciado.`)
       } else if (command === 'delsubbot') {
         const numeroSub = limpiarNumero(args[0]);
