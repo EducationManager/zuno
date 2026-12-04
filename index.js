@@ -1944,7 +1944,7 @@ sock.ev.on('connection.update', (update) => {
 
           const encabezado =
             `┏━━━━━━━━━━━━━━━━━━━┓\n` +
-            `      ⚡ ${bot_name} 𝗕𝗢𝗧 ⚡\n` +
+            `      ${bot_name}\n` +
             `                        🟢\n` +
             `┗━━━━━━━━━━━━━━━━━━━┛\n\n` +
             `¡Hola!, *${nombre}* 👋\nMira todos los comandos disponibles.\n` +
@@ -3474,6 +3474,10 @@ sock.ev.on('connection.update', (update) => {
         } catch (e) {
           await reply(`❌ ${e.message}`);
         }
+      } 
+      else if(command === "clogo")
+      {
+
       } else if (command === 'subbots') {
         const rawJid = msg.key.participant || msg.key.remoteJid || '';
         const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
@@ -3483,20 +3487,31 @@ sock.ev.on('connection.update', (update) => {
           ? `🤖 *SUBBOTS (${lista.length}/${MAX_SUBBOTS}):*\n` + lista.map((n) => `• +${n}`).join('\n')
           : '🤖 No hay subbots activos.');
       } 
+      let cold = 10 * 1000 
       else if(command === "reiniciar")
       {
+        let ahora = Date.now()
+        let tiempoPasado1 = ahora - cold
+        if(tiempoPasado1 < cold)
+        {
+          await reply("`Debes esperar 10 segundos para volver a utilizar etse comando.`")
+          continue
+        }
+        let cold = Date.now()
         rawJid = msg.key.participant || msg.key.remoteJid || '';
         const senderNum = rawJid.split('@')[0].split(':')[0].replace(/\D/g, '');
         if (!(msg.key.fromMe || senderNum === OWNER_NUM))
         {
         
-          await reply("Solo el dueño del bot/subbot puede utilizar este comando.")
+          await reply("`Solo el dueño del bot/subbot puede utilizar este comando.`")
           continue
         }
         setTimeout(() => {
           process.exit(1)
         }, 1000)
-        await reply("El bot ha sido reiniciado.")
+        let ahora = antes - Date.now()
+        if(ahora < 10000)
+        await reply(`${bot_name} ha sido reiniciado.`)
       } else if (command === 'delsubbot') {
         const numeroSub = limpiarNumero(args[0]);
         if (!numeroSub) { await reply('🗑️ Usa: `!delsubbot <numero>`'); continue; }
