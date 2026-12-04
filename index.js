@@ -1481,8 +1481,9 @@ if (command === 'setmenu' || command === 'resetmenu') {
   }
   continue;
 }
-      if(command === "antilink-activate" || command === "antilink-desactivate")
+      if(command === "antilink-activate")
       {
+        
         const senderJid = msg.key.participant || msg.key.remoteJid
         if (!from.endsWith('@g.us')) return reply('ℹ️ Solo en grupos.');
         const check = await verificarPermisosGrupo(sock, from, senderJid);
@@ -1491,9 +1492,12 @@ if (command === 'setmenu' || command === 'resetmenu') {
           reply("ℹ️ Solo los administradores pueden utilizar este comando.")
           continue
         }
-        const onn = command === "antilink-activate"
-        setAjuste(antiLink, { activado: onn });
-        
+        const docc = leerDoc('antiLink', {activo: ''})
+        docc['antiLink'] = (docc['activo'] || '') + 'si'
+        guardarDoc('antiLink', docc)
+         
+
+        await reply("Anti Link activado")
       }
       if(q.includes("https://"))
       {
