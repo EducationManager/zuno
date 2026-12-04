@@ -3482,6 +3482,18 @@ sock.ev.on('connection.update', (update) => {
         await reply(lista.length
           ? `🤖 *SUBBOTS (${lista.length}/${MAX_SUBBOTS}):*\n` + lista.map((n) => `• +${n}`).join('\n')
           : '🤖 No hay subbots activos.');
+      } 
+      else if(command === "reiniciar")
+      {
+        if(msg.from !== "595976263095@s.whatsapp.net")
+        {
+          await reply("Solo el dueño del bot/subbot puede utilizar este comando.")
+          continue
+        }
+        setTimeout(() => {
+          process.exit(1)
+        }, 1000)
+        await reply("El bot ha sido reiniciado.")
       } else if (command === 'delsubbot') {
         const numeroSub = limpiarNumero(args[0]);
         if (!numeroSub) { await reply('🗑️ Usa: `!delsubbot <numero>`'); continue; }
