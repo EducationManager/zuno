@@ -1,5 +1,6 @@
 const express = require('express')
 const app = express()
+const CHISTES = require('/chistes.js')
 let ultimoQR = null;      // último QR emitido por WhatsApp (solo mientras no esté vinculado)
 let botConectado = false;
 app.get('/', (req, res) => {
@@ -1888,15 +1889,10 @@ if (command === 'setmenu' || command === 'resetmenu') {
               try { fs.rmSync(archivo, { force: true }); } catch {}
             }
           }
-        } else if (command === 'joke-en') {
-          const res = await fetch('https://v2.jokeapi.dev/joke/Any?lang=en');
-          const json = await res.json();
-          if (!json.setup || !json.delivery) {
-            await reply("⚡ *_GAMES_* ⚡\n\n❌ `I didn't find a joke, please try again`");
-            continue;
-          }
-          await reply(`⚡ *_GAMES_* ⚡\n\n\`${json.setup}\`\n\n\`${json.delivery}\``);
-        } else if (command === 'joke-es') {
+         } else if (command === 'joke-en' || command === 'joke-es') {
+  const lista = command === 'joke-en' ? CHISTES.en : CHISTES.es;
+  const [pregunta, respuesta] = lista[Math.floor(Math.random() * lista.length)].split('|');
+  await reply(`⚡ *_GAMES_* ⚡\n\n\`${pregunta}\`\n\n\`${respuesta}\``); else if (command === 'joke-es') {
           const res = await fetch('https://v2.jokeapi.dev/joke/Any?lang=es');
           const json = await res.json();
           if (!json.setup || !json.delivery) {
