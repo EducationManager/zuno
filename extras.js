@@ -23,6 +23,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
 
   function guardarEco() { clearTimeout(timers.eco); timers.eco = setTimeout(() => guardarDoc('economia', eco), 1500); }
   function guardarExt() { clearTimeout(timers.ext); timers.ext = setTimeout(() => guardarDoc('extras', ext), 1500); }
+  function guardarExtAhora() { clearTimeout(timers.ext); guardarDoc('extras', ext); }
   function flush() {
     clearTimeout(timers.eco); clearTimeout(timers.ext);
     guardarDoc('economia', eco); guardarDoc('extras', ext);
@@ -45,7 +46,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
   // ── Identidad (soporta jids @lid en grupos) ──────────────────────────────
   async function metaGrupo(sock, from) {
     const c = metaCache.get(from);
-    if (c && Date.now() - c.t < 5 * 60 * 1000) return c.meta;
+    if (c && Date.now() - c.t < 2 * 60 * 1000) return c.meta;
     const meta = await sock.groupMetadata(from);
     metaCache.set(from, { t: Date.now(), meta });
     return meta;
@@ -70,7 +71,9 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     const yo = numDe(sock.user?.id), yoLid = numDe(sock.user?.lid), s = numDe(senderJid);
     const sp = meta.participants.find((p) => coincide(p, s));
     const bp = meta.participants.find((p) => coincide(p, yo) || coincide(p, yoLid));
-    return { admin: !!sp?.admin, botAdmin: !!bp?.admin };
+    const esOwnerGrupo = !!(s && (numDe(meta.owner) === s || sp?.admin === 'superadmin'));
+    const jidKick = sp?.id || sp?.phoneNumber || senderJid;
+    return { admin: !!sp?.admin || esOwnerGrupo, botAdmin: !!bp?.admin, jidKick };
   }
 
   // ═════════════════════════════════════════════════════════════════════════
@@ -177,7 +180,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
   // ═════════════════════════════════════════════════════════════════════════
   // ANTILINK + XP  (se ejecuta con CADA mensaje de texto)
   // ═════════════════════════════════════════════════════════════════════════
-  const RE_LINK = /(?:https?:\/\/|www\.)\S+|chat\.whatsapp\.com\/\S+|\bwa\.me\/\S+|\b[a-z0-9-]{2,}\.(?:com|net|org|io|me|gg|xyz|info|tk|ml|ly|cc|link|site|online|shop)\b\S*/i;
+  const RE_LINK = /(?:https?:\/\/|www\.)\S+|(?:chat\.whatsapp\.com|wa\.me|t\.me|telegram\.me|discord\.gg|youtu\.be)\/\S+|\b[a-z0-9-]{2,}\.(?:com|net|org|io|me|gg|xyz|info|tk|ml|ly|cc|link|site|online|shop)\b\S*/i;
 
   // Devuelve true si el mensaje fue borrado (el bot debe ignorarlo)
   async function alMensaje({ sock, msg, from, texto }) {
@@ -190,12 +193,17 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
       // Antilink
       const g = ext.grupos[from];
       if (from.endsWith('@g.us') && g?.antilink && RE_LINK.test(texto) && id !== OWNER_NUM) {
-        const { admin, botAdmin } = await permisosGrupo(sock, from, sJid);
+        const { admin, botAdmin, jidKick } = await permisosGrupo(sock, from, sJid);
         if (!admin && botAdmin) {
-          await sock.sendMessage(from, { delete: msg.key });
+          try { await sock.sendMessage(from, { delete: msg.key }); } catch {}
           if (g.antilink === 'kick') {
-            await sock.groupParticipantsUpdate(from, [sJid], 'remove');
-            await sock.sendMessage(from, { text: `🚫 @${numDe(sJid)} fue expulsado por enviar enlaces.`, mentions: [sJid] });
+            try {
+              await sock.groupParticipantsUpdate(from, [jidKick], 'remove');
+              await sock.sendMessage(from, { text: `🚫 @${numDe(jidKick)} fue expulsado por enviar enlaces.`, mentions: [jidKick] });
+            } catch (e) {
+              console.error('[antilink kick]', e.message);
+              await sock.sendMessage(from, { text: `🚫 @${numDe(jidKick)} no se permiten enlaces en este grupo.`, mentions: [jidKick] });
+            }
           } else {
             await sock.sendMessage(from, { text: `🚫 @${numDe(sJid)} no se permiten enlaces en este grupo.`, mentions: [sJid] });
           }
@@ -398,7 +406,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     if (!c.esOwnerGlobal) return c.reply('❌ Solo el dueño principal.');
     const id = c.objetivo || c.yo, u = user(id, null, c.objetivoJid);
     if (c.command === 'reseteco') { delete eco.users[id]; guardarEco(); return c.reply('♻️ Economía de ese usuario reiniciada.'); }
-    const n = Math.floor(Number(c.args.find((a) => /^\d+$/.test(a)))); 
+    const n = Math.floor(Number(c.args.find((a) => /^\d+$/.test(a))));
     if (!(n > 0)) return c.reply(`Uso: ${PREFIX}${c.command} @usuario <cantidad>`);
     u.cartera = Math.max(0, u.cartera + (c.command === 'addcoins' ? n : -n)); guardarEco();
     await c.reply(`✅ Listo. Cartera actual: ${fmt(u.cartera)} ${MONEDA}`);
@@ -457,7 +465,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     else if (modo === 'kick') g.antilink = 'kick';
     else if (modo === 'off') g.antilink = false;
     else return c.reply(`🔗 Antilink: *${g.antilink || 'off'}*\n\nUso: ${PREFIX}antilink on | kick | off\n• on: borra los enlaces y avisa\n• kick: borra y expulsa`);
-    guardarExt();
+    guardarExtAhora();
     await c.reply(`🔗 Antilink: *${g.antilink || 'off'}*${g.antilink && !botAdmin ? '\n⚠️ Necesito ser admin del grupo para borrar mensajes.' : ''}`);
   });
 
