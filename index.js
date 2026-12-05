@@ -1455,6 +1455,7 @@ async function leonBotStart(opts = {}) {
           await reply(`🌐 Modo global: *${d.globalOff ? 'TODOS LOS BOTS APAGADOS' : 'TODOS LOS BOTS ENCENDIDOS'}*`);
           continue;
         }
+
 if (command === 'setmenu' || command === 'resetmenu') {
   if (!esOwner) { await reply('❌ Solo el dueño del bot.'); continue; }
   const doc = leerDoc('menumedia', {});
@@ -1906,15 +1907,6 @@ if (command === 'setmenu' || command === 'resetmenu') {
               const lista = command === 'joke-en' ? CHISTES.en : CHISTES.es;
               const [pregunta, respuesta] = lista[Math.floor(Math.random() * lista.length)].split('|');
               await reply(`⚡ *_GAMES_* ⚡\n\n\`${pregunta}\`\n\n\`${respuesta}\``);
-          }
-          else if (command === 'joke-es') {
-          const res = await fetch('https://v2.jokeapi.dev/joke/Any?lang=es');
-          const json = await res.json();
-          if (!json.setup || !json.delivery) {
-            await reply('⚡ *_GAMES_* ⚡\n\n❌ `No encontré ningún chiste, pruébalo de nuevo`');
-            continue;
-          }
-          await reply(`⚡ *_GAMES_* ⚡\n\n\`${json.setup}\`\n\n\`${json.delivery}\``);
         } else if (command === 'dado') {
           const random = Math.floor(Math.random() * 6) + 1;
           await reply(`⚡ *_GAMES_* ⚡\n\n🎲 *El dado cayó en:* \`${random}\``);
@@ -2168,7 +2160,6 @@ try {
           await reply(chat.choices[0].message.content)
 
         }
-
 
         else if (command === 'imagen' || command === 'image')
         {
@@ -2985,6 +2976,14 @@ try {
           }
 
         }
+        else if (command === 'list-commands') {
+          if (!esOwnerGlobal) { await reply('❌ Solo el dueño del bot puede utilizar este comando.'); continue; }
+          if (!q) { await reply('❌ Debes escribir el numero de comandos.'); continue; }
+          if (!/^\d+$/.test(q.trim())) { await reply('❌ Solo puede ser números.'); continue; }
+          // guardarDoc REEMPLAZA el documento completo: el valor anterior se borra y queda solo el nuevo
+          guardarDoc('listc', { list: q.trim() });
+          await reply(`✅ La lista de comandos del !menu ha sido cambiada a: ${q.trim()}`);
+        }
         else if(command === "guardarnumero")
           {
             const datos = leerDoc('numero', { number: '' })
@@ -2992,23 +2991,6 @@ try {
             guardarDoc('numero', datos)
 
           }
-          else if(command === "list-commands")
-          {
-            const ownerx = '595976263095@s.whatsapp.net'
-            const quien = msgl.key.remoteJid.split('@')[0]
-            if(!quien === ownerx)
-            {
-              return reply("❌ Solo el dueño del bot puede utilizar este comando.")
-            }
-            
-            if(!q) return reply("❌ Debes escribir el numero de comandos.")
-            if(isNaN(q)) return reply("❌ Solo puede ser números.")
-            const datos = leerDoc('listc', {list: ''})
-            datos['list'] = (datos['list'] || '') + q
-            guardarDoc('listc', datos)
-            await reply("✅ La lista de comandos del !menu ha sido cambiada a:" + q)
-          }
-          else if(command === "")
           else if(command === "ver")
             {
               const leerN = leerDoc('numero', { number: '' })
@@ -3489,18 +3471,20 @@ try {
         } catch (e) {
           await reply(`❌ ${e.message}`);
         }
-      }  else if (command === 'subbots') {
+      }
+      else if (command === 'subbots') {
         if (!esOwnerGlobal) { await reply('❌ Solo el dueño puede ver la lista.'); continue; }
         const lista = [...subBots.keys()];
         await reply(lista.length
           ? `🤖 *SUBBOTS (${lista.length}/${MAX_SUBBOTS}):*\n` + lista.map((n) => `• +${n}`).join('\n')
           : '🤖 No hay subbots activos.');
       }
+
       else if(command === "random-link")
       {
         const res = await fetch('https://www.boredapi.com/api/activity')
         const json = await res.json()
-       
+
         await sock.sendMessage(from, {text: `✔ Link: ${json.link || 'No encontrado'}`})
       }
 
@@ -3548,6 +3532,7 @@ try {
   await cargarDoc('datos', {});
   await cargarDoc('tratos', { tratos: {} });
   await cargarDoc('numero', { number: '' });
+  await cargarDoc('listc', { list: '' });
   await cargarDoc('menumedia', {});
   await cargarDoc('economia', { users: {} });   // extras: economía
   await cargarDoc('extras', {});                // extras: antilink por grupo + recordatorios
