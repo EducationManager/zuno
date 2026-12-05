@@ -142,6 +142,10 @@ const guardar = (db) => guardarDoc('tratos', db);
 // ── Módulo de extras (economía, tienda, ahorcado, antilink, noticias, tts, recordatorios) ──
 const extras = require('./extras.js')({ leerDoc, guardarDoc, numDe, OWNER_NUM, PREFIX });
 
+// ── Módulo de duelos con economía, armas, tienda y apuestas ──────────────────
+const crearSistemaDuelo = require('./duelo.js');
+const duelo = crearSistemaDuelo({ leerDoc, guardarDoc, numDe });
+
 // ── Ajustes por bot (principal o cada subbot) + interruptor GLOBAL ───────────
 // datos.globalOff        -> true = TODOS los bots apagados (anti-spam)
 // datos.bots[botId]      -> { activo, bienvenida } propios de cada bot
@@ -1509,6 +1513,9 @@ if (command === 'setmenu' || command === 'resetmenu') {
         // Extras: economía, tienda, ahorcado, antilink, noticias, tts, recordatorios
         if (await extras.comando({ sock, msg, from, command, args, q, reply, contenido, esOwner, esOwnerGlobal, botId })) continue;
 
+        // Duelos con economía, armas, tienda y apuestas
+        if (await duelo.manejarComando({ sock, msg, from, command, args, q, reply, contenido })) continue;
+
         if (command === 'setownerbot') {
           if (!esOwnerGlobal) {
             await reply('Solo el dueño del bot puede agregar OWNERs.');
@@ -1937,7 +1944,8 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!oraculo* <pregunta>',
               '*!impostor* <1|2>',
               '*!que-hacer*',
-              '*!elegir* <op1 | op2 | op3>'
+              '*!elegir* <op1 | op2 | op3>',
+              '*!duelo* <@usuario> [apuesta] / *tienda* / *equipar* / *equipo*'
             ]) +
             seccion('⚔️  𝗔𝗖𝗖𝗜𝗢𝗡𝗘𝗦', [
               '*!insultar* <@usuario>',
@@ -2768,7 +2776,6 @@ try {
             }
             await reply('📌 `Buscando en Pinterest...`');
             try {
-              // Busca imágenes vía DuckDuckGo / Bing images filtrado a pinterest o imágenes generales
               const ddgTokenRes = await fetch(`https://duckduckgo.com/?q=${encodeURIComponent(query + ' site:pinterest.com')}&iax=images&ia=images`, {
                 headers: { 'User-Agent': 'Mozilla/5.0' }
               });
@@ -2980,7 +2987,6 @@ try {
           if (!esOwnerGlobal) { await reply('❌ Solo el dueño del bot puede utilizar este comando.'); continue; }
           if (!q) { await reply('❌ Debes escribir el numero de comandos.'); continue; }
           if (!/^\d+$/.test(q.trim())) { await reply('❌ Solo puede ser números.'); continue; }
-          // guardarDoc REEMPLAZA el documento completo: el valor anterior se borra y queda solo el nuevo
           guardarDoc('listc', { list: q.trim() });
           await reply(`✅ La lista de comandos del !menu ha sido cambiada a: ${q.trim()}`);
         }
