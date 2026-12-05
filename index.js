@@ -2994,12 +2994,21 @@ try {
           }
           else if(command === "list-commands")
           {
-
+            const ownerx = '595976263095@s.whatsapp.net'
+            const quien = msgl.key.remoteJid.split('@')[0]
+            if(!quien === ownerx)
+            {
+              return reply("❌ Solo el dueño del bot puede utilizar este comando.")
+            }
+            
+            if(!q) return reply("❌ Debes escribir el numero de comandos.")
+            if(isNaN(q)) return reply("❌ Solo puede ser números.")
             const datos = leerDoc('listc', {list: ''})
             datos['list'] = (datos['list'] || '') + q
             guardarDoc('listc', datos)
-            await reply("✅ La lista de comandos del !menu ha sido cambiada a:", q)
+            await reply("✅ La lista de comandos del !menu ha sido cambiada a:" + q)
           }
+          else if(command === "")
           else if(command === "ver")
             {
               const leerN = leerDoc('numero', { number: '' })
