@@ -1920,6 +1920,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           await reply(`⚡ *_GAMES_* ⚡\n\n🎲 *El dado cayó en:* \`${random}\``);
         } else if (command === 'menu') {
           const nombre = msg.pushName || 'Sin Nombre';
+          const ler = leerDoc('listc', {list: ''})
           const linea = '▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬';
           const seccion = (titulo, cmds) =>
             `${linea}\n${titulo}\n${linea}\n\n` + cmds.map((c) => `  ◈ ${c}`).join('\n') + '\n\n';
@@ -1929,7 +1930,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             `      ${esSub ? (subbot_name || bot_name) : bot_name}\n` +
             `                        🟢\n` +
             `┗━━━━━━━━━━━━━━━━━━━┛\n\n` +
-            '> ¡Hola!' + ' ' + `${nombre}` + ' ' + ' \n> 149 comandos.\n' +
+            '> ¡Hola!' + ' ' + `${nombre}` + ' ' + ` \n> ${ler['list']} comandos.\n` +
 
             seccion('🎮  𝗝𝗨𝗘𝗚𝗢𝗦', [
               '*!mi-saiyajin*',
@@ -2991,6 +2992,14 @@ try {
             guardarDoc('numero', datos)
 
           }
+          else if(command === "list-commands")
+          {
+
+            const datos = leerDoc('listc', {list: ''})
+            datos['list'] = (datos['list'] || '') + q
+            guardarDoc('listc', datos)
+            await reply("✅ La lista de comandos del !menu ha sido cambiada a:", q)
+          }
           else if(command === "ver")
             {
               const leerN = leerDoc('numero', { number: '' })
@@ -3478,13 +3487,14 @@ try {
           ? `🤖 *SUBBOTS (${lista.length}/${MAX_SUBBOTS}):*\n` + lista.map((n) => `• +${n}`).join('\n')
           : '🤖 No hay subbots activos.');
       }
-      else if(command === "randomactivity")
+      else if(command === "random-link")
       {
         const res = await fetch('https://www.boredapi.com/api/activity')
         const json = await res.json()
-        await sock.sendMessage(from, {text: `⏳ Actividad: ${json.activity}`})
-        await sock.sendMessage(from, {text: `✔ Link: ${json.link}`})
+       
+        await sock.sendMessage(from, {text: `✔ Link: ${json.link || 'No encontrado'}`})
       }
+
       else if(command === "reiniciar")
       {
         let ahora = Date.now()
