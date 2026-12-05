@@ -41,8 +41,17 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
         for (const k of Object.keys(eco.users)) syncUserCampos(eco.users[k]);
       }
       guardarDoc('economia', eco);
-    }, 500);
+    }, 300);
   }
+
+  function guardarEcoAhora() {
+    clearTimeout(timers.eco);
+    if (eco?.users && typeof eco.users === 'object') {
+      for (const k of Object.keys(eco.users)) syncUserCampos(eco.users[k]);
+    }
+    guardarDoc('economia', eco);
+  }
+
   function guardarExt() { clearTimeout(timers.ext); timers.ext = setTimeout(() => guardarDoc('extras', ext), 1500); }
   function guardarExtAhora() { clearTimeout(timers.ext); guardarDoc('extras', ext); }
   function flush() {
@@ -57,9 +66,10 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
   const xpDe = (nivel) => 40 * (nivel - 1) ** 2;
 
   function user(id, nombre, jid) {
-    let u = eco.users[id];
+    const limpioId = String(id || '').replace(/\D/g, '');
+    let u = eco.users[limpioId];
     if (!u) {
-      u = eco.users[id] = { cartera: 200, wallet: 200, banco: 0, bank: 0, xp: 0, nivel: 1, inv: {}, racha: 0, ultDaily: 0, ultTrabajo: 0, ultCrimen: 0, ultRobo: 0, ultApuesta: 0, ultXp: 0, trebol: false, ganado: 0, perdido: 0 };
+      u = eco.users[limpioId] = { cartera: 200, wallet: 200, banco: 0, bank: 0, xp: 0, nivel: 1, inv: {}, racha: 0, ultDaily: 0, ultTrabajo: 0, ultCrimen: 0, ultRobo: 0, ultApuesta: 0, ultXp: 0, trebol: false, ganado: 0, perdido: 0 };
     }
     syncUserCampos(u);
     if (nombre) u.nombre = nombre;
@@ -68,7 +78,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
   }
   const nombreDe = (id) => eco.users[id]?.nombre || `+${id}`;
 
-  // ── Identidad (soporta jids @lid en grupos) ──────────────────────────────
+  // ── Identidad (soporta jids @lid, subbots y grupos) ─────────────────────
   async function metaGrupo(sock, from) {
     const c = metaCache.get(from);
     if (c && Date.now() - c.t < 2 * 60 * 1000) return c.meta;
@@ -76,20 +86,42 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     metaCache.set(from, { t: Date.now(), meta });
     return meta;
   }
+
+  async function resolverParticipanteGrupo(sock, from, jid) {
+    if (!jid || !String(from || '').endsWith('@g.us')) return null;
+    try {
+      const m = await metaGrupo(sock, from);
+      const targetNum = numDe(jid);
+      const p = (m?.participants || []).find((x) => {
+        const ids = [x.id, x.lid, x.phoneNumber].filter(Boolean);
+        return ids.includes(jid) || (targetNum && ids.map(numDe).includes(targetNum));
+      });
+      if (!p) return null;
+      const telJid = p.phoneNumber || (String(p.id || '').endsWith('@s.whatsapp.net') ? p.id : '');
+      const realNum = numDe(telJid || p.id || p.lid);
+      const realJid = telJid
+        ? `${numDe(telJid)}@s.whatsapp.net`
+        : (String(p.id || '').endsWith('@s.whatsapp.net') ? p.id : `${realNum}@s.whatsapp.net`);
+      return { num: realNum, jid: realJid, raw: p };
+    } catch {
+      return null;
+    }
+  }
+
   async function idDe(sock, from, jid) {
     if (!jid) return null;
+    const part = await resolverParticipanteGrupo(sock, from, jid);
+    if (part?.num) return part.num;
     if (!String(jid).endsWith('@lid')) return numDe(jid);
-    if (from.endsWith('@g.us')) {
-      try {
-        const m = await metaGrupo(sock, from);
-        const p = m.participants.find((x) => x.id === jid || x.lid === jid);
-        const tel = p && (p.phoneNumber || (String(p.id).endsWith('@s.whatsapp.net') ? p.id : ''));
-        if (tel) return numDe(tel);
-      } catch {}
-    }
     return numDe(jid);
   }
-  const jidEmisor = (sock, msg) => (msg.key.fromMe ? sock.user?.id : (msg.key.participantAlt || msg.key.participant || msg.key.remoteJid));
+
+  function jidEmisor(sock, msg) {
+    if (msg.key.fromMe) {
+      return msg.key.participantAlt || msg.key.participant || sock.user?.id || sock.user?.lid;
+    }
+    return msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
+  }
 
   async function permisosGrupo(sock, from, senderJid, rawParticipant = '') {
     const meta = await metaGrupo(sock, from);
@@ -288,7 +320,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     u.cartera += premio;
     syncUserCampos(u);
     const lvl = darXp(u, 30);
-    guardarEco();
+    guardarEcoAhora();
     await c.reply(`🎁 *Recompensa diaria:* +${fmt(premio)} ${MONEDA}\n🔥 Racha: ${u.racha} día(s)${lvl ? '\n' + lvl : ''}`);
   });
 
@@ -302,7 +334,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     u.cartera += ganancia;
     syncUserCampos(u);
     const lvl = darXp(u, 20);
-    guardarEco();
+    guardarEcoAhora();
     await c.reply(`💼 Trabajaste como *${pick(TRABAJOS)}* y ganaste *${fmt(ganancia)}* ${MONEDA}${bonus > 1.3 ? ' (con bonus de herramientas/nivel)' : ''}${lvl ? '\n' + lvl : ''}`);
   });
 
@@ -311,10 +343,10 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     if (ahora - u.ultCrimen < cd) return c.reply(`🚔 La policía te vigila. Espera *${tiempo(cd - (ahora - u.ultCrimen))}*.`);
     u.ultCrimen = ahora;
     if (Math.random() < 0.5) {
-      const g = rnd(300, 900); u.cartera += g; u.ganado += g; syncUserCampos(u); guardarEco();
+      const g = rnd(300, 900); u.cartera += g; u.ganado += g; syncUserCampos(u); guardarEcoAhora();
       return c.reply(`🦹 Tu crimen salió bien: *+${fmt(g)}* ${MONEDA}`);
     }
-    const p = Math.min(u.cartera, rnd(200, 500)); u.cartera -= p; u.perdido += p; syncUserCampos(u); guardarEco();
+    const p = Math.min(u.cartera, rnd(200, 500)); u.cartera -= p; u.perdido += p; syncUserCampos(u); guardarEcoAhora();
     await c.reply(`🚨 Te atraparon y pagaste una multa de *${fmt(p)}* ${MONEDA}`);
   });
 
@@ -329,10 +361,10 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     const chance = u.trebol ? 0.65 : 0.45;
     const uso = u.trebol; u.trebol = false;
     if (Math.random() < chance) {
-      u.cartera += cant; u.ganado += cant; syncUserCampos(u); guardarEco();
+      u.cartera += cant; u.ganado += cant; syncUserCampos(u); guardarEcoAhora();
       return c.reply(`🎰 ¡Ganaste! *+${fmt(cant)}* ${MONEDA}${uso ? ' 🍀' : ''}\n👛 Cartera: ${fmt(u.cartera)}`);
     }
-    u.cartera -= cant; u.perdido += cant; syncUserCampos(u); guardarEco();
+    u.cartera -= cant; u.perdido += cant; syncUserCampos(u); guardarEcoAhora();
     await c.reply(`🎰 Perdiste *${fmt(cant)}* ${MONEDA}${uso ? ' (el trébol no alcanzó 🍀)' : ''}\n👛 Cartera: ${fmt(u.cartera)}`);
   });
 
@@ -352,7 +384,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     const neto = Math.floor(cant * mult) - cant;
     u.cartera += neto;
     if (neto > 0) u.ganado += neto; else u.perdido += -neto;
-    syncUserCampos(u); guardarEco();
+    syncUserCampos(u); guardarEcoAhora();
     await c.reply(`🎰 [ ${r.join(' | ')} ]\n\n${mult === 10 ? '🎉 *¡JACKPOT!*' : mult ? '✨ Par: ganas' : '💀 Nada'} → ${neto >= 0 ? '+' : ''}${fmt(neto)} ${MONEDA}\n👛 Cartera: ${fmt(u.cartera)}`);
   });
 
@@ -368,8 +400,8 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     u.cartera -= cant;
     u.banco += cant;
     syncUserCampos(u);
-    guardarEco();
-    await c.reply(`🏦 Depositaste *${fmt(cant)}* ${MONEDA}. En el banco no te pueden robar.`);
+    guardarEcoAhora();
+    await c.reply(`🏦 Depositaste *${fmt(cant)}* ${MONEDA}.\n👛 Cartera: ${fmt(u.cartera)} ${MONEDA} | 🏦 Banco: ${fmt(u.banco)} ${MONEDA}`);
   });
 
   alias('retirar ret', async (c) => {
@@ -384,8 +416,8 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     u.banco -= cant;
     u.cartera += cant;
     syncUserCampos(u);
-    guardarEco();
-    await c.reply(`🏦 Retiraste *${fmt(cant)}* ${MONEDA}.`);
+    guardarEcoAhora();
+    await c.reply(`🏦 Retiraste *${fmt(cant)}* ${MONEDA}.\n👛 Cartera: ${fmt(u.cartera)} ${MONEDA} | 🏦 Banco: ${fmt(u.banco)} ${MONEDA}`);
   });
 
   alias('transferir dar pagar', async (c) => {
@@ -400,9 +432,14 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     t.cartera += cant;
     syncUserCampos(u);
     syncUserCampos(t);
-    guardarEco();
+    guardarEcoAhora();
+    const jidOrigen = c.jidReal || (c.yo ? `${c.yo}@s.whatsapp.net` : c.jid);
     const jidDest = c.objetivoJid && !String(c.objetivoJid).endsWith('@lid') ? c.objetivoJid : `${c.objetivo}@s.whatsapp.net`;
-    await c.enviar(`💸 @${numDe(c.jid)} le envió *${fmt(cant)}* ${MONEDA} a @${numDe(jidDest)}`, [c.jid, jidDest]);
+    await c.enviar(
+      `💸 @${numDe(jidOrigen)} le envió *${fmt(cant)}* ${MONEDA} a @${numDe(jidDest)}\n` +
+      `👛 Cartera de @${numDe(jidDest)}: *${fmt(t.cartera)}* ${MONEDA}`,
+      [jidOrigen, jidDest]
+    );
   });
 
   alias('robar rob', async (c) => {
@@ -414,15 +451,15 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     if (t.cartera < 200) return c.reply('❌ Esa persona tiene muy poco en la cartera, no vale la pena.');
     u.ultRobo = ahora;
     if (tiene(t, 'candado')) {
-      quitar(t, 'candado'); guardarEco();
+      quitar(t, 'candado'); guardarEcoAhora();
       return c.enviar(`🔒 @${numDe(c.objetivoJid)} tenía un candado. ¡Tu robo falló y el candado se rompió!`, [c.objetivoJid]);
     }
     if (Math.random() < 0.4) {
       const botin = Math.floor(t.cartera * (rnd(10, 30) / 100));
-      t.cartera -= botin; u.cartera += botin; syncUserCampos(u); syncUserCampos(t); guardarEco();
+      t.cartera -= botin; u.cartera += botin; syncUserCampos(u); syncUserCampos(t); guardarEcoAhora();
       return c.enviar(`🥷 Le robaste *${fmt(botin)}* ${MONEDA} a @${numDe(c.objetivoJid)}`, [c.objetivoJid]);
     }
-    const multa = Math.min(u.cartera, rnd(100, 300)); u.cartera -= multa; syncUserCampos(u); guardarEco();
+    const multa = Math.min(u.cartera, rnd(100, 300)); u.cartera -= multa; syncUserCampos(u); guardarEcoAhora();
     await c.reply(`🚔 Te atraparon intentando robar y pagaste *${fmt(multa)}* ${MONEDA}.`);
   });
 
@@ -435,7 +472,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     if (!ITEMS[it]) return c.reply(`❌ Ese item no existe. Mira la ${PREFIX}tienda.`);
     const total = ITEMS[it].precio * n, u = syncUserCampos(c.u);
     if (u.cartera < total) return c.reply(`❌ Necesitas ${fmt(total)} ${MONEDA} y tienes ${fmt(u.cartera)}.`);
-    u.cartera -= total; u.inv[it] = (u.inv[it] || 0) + n; syncUserCampos(u); guardarEco();
+    u.cartera -= total; u.inv[it] = (u.inv[it] || 0) + n; syncUserCampos(u); guardarEcoAhora();
     await c.reply(`✅ Compraste *${n}x ${it}* por ${fmt(total)} ${MONEDA}.`);
   });
   alias('vender sell', async (c) => {
@@ -443,7 +480,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     if (!ITEMS[it] || !tiene(u, it)) return c.reply('❌ No tienes ese item.');
     const n = Math.min(u.inv[it], Math.max(1, Math.floor(Number(c.args[1]) || 1)));
     const total = Math.floor(ITEMS[it].precio * 0.5) * n;
-    quitar(u, it, n); u.cartera += total; syncUserCampos(u); guardarEco();
+    quitar(u, it, n); u.cartera += total; syncUserCampos(u); guardarEcoAhora();
     await c.reply(`💱 Vendiste *${n}x ${it}* por ${fmt(total)} ${MONEDA}.`);
   });
   alias('inventario inv mochila', async (c) => {
@@ -454,8 +491,8 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
   alias('usar use', async (c) => {
     const it = (c.args[0] || '').toLowerCase(), u = c.u;
     if (!ITEMS[it] || !tiene(u, it)) return c.reply('❌ No tienes ese item.');
-    if (it === 'pocion') { quitar(u, it); u.ultTrabajo = 0; guardarEco(); return c.reply('🧪 ¡Te sientes con energías! Ya puedes volver a !trabajar.'); }
-    if (it === 'trebol') { if (u.trebol) return c.reply('🍀 Ya tienes un trébol activo.'); quitar(u, it); u.trebol = true; guardarEco(); return c.reply('🍀 Tu próxima apuesta tiene 65% de ganar.'); }
+    if (it === 'pocion') { quitar(u, it); u.ultTrabajo = 0; guardarEcoAhora(); return c.reply('🧪 ¡Te sientes con energías! Ya puedes volver a !trabajar.'); }
+    if (it === 'trebol') { if (u.trebol) return c.reply('🍀 Ya tienes un trébol activo.'); quitar(u, it); u.trebol = true; guardarEcoAhora(); return c.reply('🍀 Tu próxima apuesta tiene 65% de ganar.'); }
     await c.reply('ℹ️ Ese item es pasivo, funciona solo mientras lo tengas.');
   });
 
@@ -470,16 +507,16 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     const id = c.objetivo || c.yo, u = syncUserCampos(user(id));
     const sig = xpDe(u.nivel + 1), act = xpDe(u.nivel);
     const prog = Math.min(10, Math.floor(((u.xp - act) / (sig - act)) * 10));
-    await c.reply(`👤 *${nombreDe(id)}* ${tiene(u, 'medalla') ? '🏅' : ''}\n\n⭐ Nivel ${u.nivel}\n📈 XP: ${fmt(u.xp)}/${fmt(sig)}\n[${'█'.repeat(prog)}${'░'.repeat(10 - prog)}]\n\n💰 Total: ${fmt(u.cartera + u.banco)} ${MONEDA}\n🔥 Racha daily: ${u.racha}\n📊 Ganado: ${fmt(u.ganado)} | Perdido: ${fmt(u.perdido)}`);
+    await c.reply(`👤 *${nombreDe(id)}* ${tiene(u, 'medalla') ? '🏅' : ''}\n\n⭐ Nivel ${u.nivel}\n📈 XP: ${fmt(u.xp)}/${fmt(sig)}\n[${'█'.repeat(prog)}${'░'.repeat(10 - prog)}]\n\n👛 Cartera: ${fmt(u.cartera)} ${MONEDA}\n🏦 Banco: ${fmt(u.banco)} ${MONEDA}\n💰 Total: ${fmt(u.cartera + u.banco)} ${MONEDA}\n🔥 Racha daily: ${u.racha}\n📊 Ganado: ${fmt(u.ganado)} | Perdido: ${fmt(u.perdido)}`);
   });
 
   alias('addcoins quitarcoins reseteco', async (c) => {
     if (!c.esOwnerGlobal) return c.reply('❌ Solo el dueño principal.');
     const id = c.objetivo || c.yo, u = syncUserCampos(user(id, null, c.objetivoJid));
-    if (c.command === 'reseteco') { delete eco.users[id]; guardarEco(); return c.reply('♻️ Economía de ese usuario reiniciada.'); }
+    if (c.command === 'reseteco') { delete eco.users[id]; guardarEcoAhora(); return c.reply('♻️ Economía de ese usuario reiniciada.'); }
     const n = Math.floor(Number(c.args.find((a) => /^\d+$/.test(a))));
     if (!(n > 0)) return c.reply(`Uso: ${PREFIX}${c.command} @usuario <cantidad>`);
-    u.cartera = Math.max(0, u.cartera + (c.command === 'addcoins' ? n : -n)); syncUserCampos(u); guardarEco();
+    u.cartera = Math.max(0, u.cartera + (c.command === 'addcoins' ? n : -n)); syncUserCampos(u); guardarEcoAhora();
     await c.reply(`✅ Listo. Cartera actual: ${fmt(u.cartera)} ${MONEDA}`);
   });
 
@@ -497,7 +534,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     j.t = Date.now();
     const gana = async () => {
       const premio = 150 + j.vidas * 50;
-      c.u.cartera += premio; syncUserCampos(c.u); const lvl = darXp(c.u, 25); guardarEco(); juegos.delete(c.from);
+      c.u.cartera += premio; syncUserCampos(c.u); const lvl = darXp(c.u, 25); guardarEcoAhora(); juegos.delete(c.from);
       await c.reply(`🎉 ¡Ganaste! La palabra era *${j.palabra.toUpperCase()}*\n💰 Premio: +${fmt(premio)} ${MONEDA}${lvl ? '\n' + lvl : ''}`);
     };
     const pierde = async () => { juegos.delete(c.from); await c.reply(`💀 *¡Perdieron!* La palabra era *${j.palabra.toUpperCase()}*\n\n\`\`\`${HORCA[6]}\`\`\``); };
@@ -597,17 +634,29 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     const fn = C[command];
     if (!fn) return false;
     try {
+      // Refresca economía de disco por si otro módulo (como duelo.js) modificó saldos
+      const discoEco = leerDoc('economia', { users: {} });
+      if (discoEco?.users && typeof discoEco.users === 'object') {
+        eco.users = { ...eco.users, ...discoEco.users };
+      }
+
       const jid = jidEmisor(sock, msg);
       const yo = await idDe(sock, from, jid);
+      const partYo = await resolverParticipanteGrupo(sock, from, jid);
+      const jidReal = partYo?.jid || (yo ? `${yo}@s.whatsapp.net` : jid);
+
       const ctx = contenido?.extendedTextMessage?.contextInfo
         || Object.values(contenido || {}).find((v) => v && typeof v === 'object' && v.contextInfo)?.contextInfo;
-      const objetivoJid = ctx?.mentionedJid?.[0] || ctx?.participant || null;
-      const objetivo = objetivoJid ? await idDe(sock, from, objetivoJid) : null;
+      const objetivoCrudo = ctx?.mentionedJid?.[0] || ctx?.participant || null;
+      const partObj = objetivoCrudo ? await resolverParticipanteGrupo(sock, from, objetivoCrudo) : null;
+      const objetivo = objetivoCrudo ? (partObj?.num || await idDe(sock, from, objetivoCrudo)) : null;
+      const objetivoJid = partObj?.jid || (objetivo ? `${objetivo}@s.whatsapp.net` : objetivoCrudo);
+
       const qm = ctx?.quotedMessage;
       const quotedTexto = qm?.conversation || qm?.extendedTextMessage?.text || '';
-      const u = user(yo, msg.pushName, jid);
+      const u = user(yo, msg.pushName, jidReal);
       const enviar = (text, mentions = []) => sock.sendMessage(from, { text, mentions }, { quoted: msg });
-      await fn({ sock, msg, from, command, args, q, reply, enviar, jid, yo, u, objetivo, objetivoJid, quotedTexto, esOwner, esOwnerGlobal, botId });
+      await fn({ sock, msg, from, command, args, q, reply, enviar, jid, jidReal, yo, u, objetivo, objetivoJid, quotedTexto, esOwner, esOwnerGlobal, botId });
     } catch (e) {
       console.error(`[extras.${command}]`, e);
       await reply('❌ Ocurrió un error ejecutando ese comando.');
