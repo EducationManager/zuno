@@ -1,6 +1,5 @@
 const express = require('express')
 const app = express()
-const CHISTES = require('./chistes.js')
 let ultimoQR = null;      // último QR emitido por WhatsApp (solo mientras no esté vinculado)
 let botConectado = false;
 app.get('/', (req, res) => {
@@ -139,9 +138,6 @@ const guardarDatos = (d) => guardarDoc('datos', d);
 const leer = () => leerDoc('tratos', { tratos: {} });          // tratos (antes DB.js / nedb)
 const guardar = (db) => guardarDoc('tratos', db);
 
-// ── Módulo de extras (economía, tienda, ahorcado, antilink, noticias, tts, recordatorios) ──
-const extras = require('./extras.js')({ leerDoc, guardarDoc, numDe, OWNER_NUM, PREFIX });
-
 // ── Ajustes por bot (principal o cada subbot) + interruptor GLOBAL ───────────
 // datos.globalOff        -> true = TODOS los bots apagados (anti-spam)
 // datos.bots[botId]      -> { activo, bienvenida } propios de cada bot
@@ -264,7 +260,6 @@ async function apagarLimpio(senal) {
   if (apagando) return;
   apagando = true;
   console.log(`${senal}: guardando datos pendientes antes de salir...`);
-  try { extras.flush(); } catch (e) { console.error('[extras.flush]', e.message); }
   const pendientes = [...sesionesAuth.values()].map((x) => x.flush()).concat(Object.values(colaDocs));
   await Promise.race([Promise.allSettled(pendientes), new Promise((r) => setTimeout(r, 8000))]);
   process.exit(0);
@@ -1249,7 +1244,6 @@ async function leonBotStart(opts = {}) {
   });
 
   if (esSub) subBots.set(numero, { sock });
-  extras.registrarBot(botId, sock); // para los recordatorios
 
   sock.ev.on('creds.update', saveCreds);
 
@@ -1423,12 +1417,6 @@ async function leonBotStart(opts = {}) {
           contenido.videoMessage?.caption ||
           '';
 
-        // Extras: antilink + XP por mensaje (corre con CADA texto, antes del filtro de prefijo)
-        if (texto) {
-          const aj0 = getAjustes(botId);
-          if (!aj0.globalOff && aj0.activo && await extras.alMensaje({ sock, msg, from, texto })) continue;
-        }
-
         if (!texto ) continue;
         if(!texto.startsWith(PREFIX)) continue
 
@@ -1455,43 +1443,7 @@ async function leonBotStart(opts = {}) {
           await reply(`🌐 Modo global: *${d.globalOff ? 'TODOS LOS BOTS APAGADOS' : 'TODOS LOS BOTS ENCENDIDOS'}*`);
           continue;
         }
-if (command === 'setmenu' || command === 'resetmenu') {
-  if (!esOwner) { await reply('❌ Solo el dueño del bot.'); continue; }
-  const doc = leerDoc('menumedia', {});
 
-  if (command === 'resetmenu') {
-    delete doc[botId];
-    guardarDoc('menumedia', doc);
-    await reply('✅ Menú restablecido al GIF por defecto.');
-    continue;
-  }
-
-  // Opción A: !setmenu https://link.com/archivo.mp4 (o .jpg/.png)
-  if (/^https?:\/\//i.test(args[0] || '')) {
-    const u = args[0];
-    doc[botId] = { url: u, tipo: /\.(mp4|gif|webm)(\?|$)/i.test(u) ? 'video' : 'image' };
-    guardarDoc('menumedia', doc);
-    await reply('✅ Media del menú actualizada.');
-    continue;
-  }
-
-  // Opción B: responde (o envía con !setmenu en el pie) una imagen, video o gif
-  const media = buscarMedia(msg);
-  if (!media?.origen || media.tipo === 'stickerMessage') {
-    await reply('🖼️ Responde a una imagen/video/gif con `!setmenu`, o usa `!setmenu <url>`.\n`!resetmenu` para volver al original.');
-    continue;
-  }
-  try {
-    const buf = await descargarMediaSeguro(sock, media.origen);
-    if (buf.length > 8 * 1024 * 1024) { await reply('❌ Máximo 8 MB.'); continue; }
-    doc[botId] = { tipo: media.tipo === 'videoMessage' ? 'video' : 'image', b64: buf.toString('base64') };
-    guardarDoc('menumedia', doc);
-    await reply('✅ Media del menú actualizada.');
-  } catch (e) {
-    await reply('❌ No pude guardar esa media: ' + (e.message || 'error'));
-  }
-  continue;
-}
         // Apagado/encendido SOLO de este bot (principal o subbot)
         if (command === 'activarbot' || command === 'desactivarbot') {
           if (!esOwner) { await reply('No eres dueño del bot.'); continue; }
@@ -1504,9 +1456,6 @@ if (command === 'setmenu' || command === 'resetmenu') {
         // Compuerta: si está apagado (global o este bot) ignora todo lo demás
         const ajustes = getAjustes(botId);
         if (ajustes.globalOff || !ajustes.activo) continue;
-
-        // Extras: economía, tienda, ahorcado, antilink, noticias, tts, recordatorios
-        if (await extras.comando({ sock, msg, from, command, args, q, reply, contenido, esOwner, esOwnerGlobal, botId })) continue;
 
         if (command === 'setownerbot') {
           if (!esOwnerGlobal) {
@@ -1902,12 +1851,15 @@ if (command === 'setmenu' || command === 'resetmenu') {
               try { fs.rmSync(archivo, { force: true }); } catch {}
             }
           }
-         } else if (command === 'joke-en' || command === 'joke-es') {
-              const lista = command === 'joke-en' ? CHISTES.en : CHISTES.es;
-              const [pregunta, respuesta] = lista[Math.floor(Math.random() * lista.length)].split('|');
-              await reply(`⚡ *_GAMES_* ⚡\n\n\`${pregunta}\`\n\n\`${respuesta}\``);
+        } else if (command === 'joke-en') {
+          const res = await fetch('https://v2.jokeapi.dev/joke/Any?lang=en');
+          const json = await res.json();
+          if (!json.setup || !json.delivery) {
+            await reply("⚡ *_GAMES_* ⚡\n\n❌ `I didn't find a joke, please try again`");
+            continue;
           }
-          else if (command === 'joke-es') {
+          await reply(`⚡ *_GAMES_* ⚡\n\n\`${json.setup}\`\n\n\`${json.delivery}\``);
+        } else if (command === 'joke-es') {
           const res = await fetch('https://v2.jokeapi.dev/joke/Any?lang=es');
           const json = await res.json();
           if (!json.setup || !json.delivery) {
@@ -1920,17 +1872,17 @@ if (command === 'setmenu' || command === 'resetmenu') {
           await reply(`⚡ *_GAMES_* ⚡\n\n🎲 *El dado cayó en:* \`${random}\``);
         } else if (command === 'menu') {
           const nombre = msg.pushName || 'Sin Nombre';
-          const ler = leerDoc('listc', {list: ''})
           const linea = '▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬';
           const seccion = (titulo, cmds) =>
             `${linea}\n${titulo}\n${linea}\n\n` + cmds.map((c) => `  ◈ ${c}`).join('\n') + '\n\n';
 
+          const totalCmds = leerDoc('listc', { list: '' }).list || 'varios';
           const encabezado =
             `┏━━━━━━━━━━━━━━━━━━━┓\n` +
             `      ${esSub ? (subbot_name || bot_name) : bot_name}\n` +
             `                        🟢\n` +
             `┗━━━━━━━━━━━━━━━━━━━┛\n\n` +
-            '> ¡Hola!' + ' ' + `${nombre}` + ' ' + ` \n> ${ler['list']} comandos.\n` +
+            '> ¡Hola!' + `${nombre}` + '> 👋\nMira todos los comandos disponibles.\n' + `📚 Comandos: ${totalCmds}\n\n` +
 
             seccion('🎮  𝗝𝗨𝗘𝗚𝗢𝗦', [
               '*!mi-saiyajin*',
@@ -1991,21 +1943,6 @@ if (command === 'setmenu' || command === 'resetmenu') {
             seccion('🤖  𝗜𝗔', [
               '*!asistente* <pregunta>',
               '*!image* / *!imagen* <descripción> (generar imagen)'
-            ]) +
-            seccion('💰  𝗘𝗖𝗢𝗡𝗢𝗠𝗜́𝗔 𝗬 𝗘𝗫𝗧𝗥𝗔𝗦', [
-              '*!balance* / *!daily* / *!trabajar* / *!crimen*',
-              '*!apostar* <n|all> / *!slots* <n|all>',
-              '*!depositar* / *!retirar* <n|all>',
-              '*!transferir* <@usuario> <n>',
-              '*!robar* <@usuario>',
-              '*!tienda* / *!comprar* / *!vender* / *!inventario* / *!usar*',
-              '*!top* / *!perfil*',
-              '*!ahorcado* [letra o palabra] / *!rendirse*',
-              '*!antilink* on | kick | off (admins)',
-              '*!noticias* [tema]',
-              '*!tts* [idioma] <texto>',
-              '*!recordar* <10m | 1h30m> <texto>',
-              '*!recordatorios* / *!borrarrecordatorio* <número>'
             ]) +
             seccion('⬇️  𝗗𝗘𝗦𝗖𝗔𝗥𝗚𝗔𝗦', [
               '*!tiktok* <link>',
@@ -2118,26 +2055,16 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!cname* <nombre>'
             ]);
 
-const mm = leerDoc('menumedia', {})[botId];
-try {
-  let envio;
-  if (mm?.b64 || mm?.url) {
-    const fuente = mm.b64 ? Buffer.from(mm.b64, 'base64') : { url: mm.url };
-    envio = mm.tipo === 'video'
-      ? { video: fuente, gifPlayback: true, caption: encabezado }
-      : { image: fuente, caption: encabezado };
-  } else {
-    envio = {
-      video: { url: 'https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExdnpqajRrbHV4M2lmZGJjcmJ4eW96M2lzZXlxdGtmZmduMno0cDNkeCZlcD12MV9naWZzX3NlYXJjaCZjdD1n/0hOv2XU9mvAFOyKq2e/giphy.mp4' },
-      gifPlayback: true,
-      caption: encabezado
-    };
-  }
-  await sock.sendMessage(from, envio);
-} catch (e) {
-  console.error('[menu media]:', e.message);
-  await sock.sendMessage(from, { text: encabezado });
-}
+          try {
+            await sock.sendMessage(from, {
+              video: { url: 'https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExdnpqajRrbHV4M2lmZGJjcmJ4eW96M2lzZXlxdGtmZmduMno0cDNkeCZlcD12MV9naWZzX3NlYXJjaCZjdD1n/0hOv2XU9mvAFOyKq2e/giphy.mp4' },
+              gifPlayback: true,
+              caption: encabezado
+            });
+          } catch (e) {
+            console.error('[menu gif]:', e.message);
+            await sock.sendMessage(from, { text: encabezado });
+          }
 
         } else if (command === 'dog') {
           const res = await fetch('https://dog.ceo/api/breeds/image/random');
@@ -2168,7 +2095,6 @@ try {
           await reply(chat.choices[0].message.content)
 
         }
-
 
         else if (command === 'imagen' || command === 'image')
         {
@@ -2985,6 +2911,14 @@ try {
           }
 
         }
+        else if (command === 'list-commands') {
+          if (!esOwnerGlobal) { await reply('❌ Solo el dueño del bot puede utilizar este comando.'); continue; }
+          if (!q) { await reply('❌ Debes escribir el numero de comandos.'); continue; }
+          if (!/^\d+$/.test(q.trim())) { await reply('❌ Solo puede ser números.'); continue; }
+          // guardarDoc REEMPLAZA el documento completo: el valor anterior se borra y queda solo el nuevo
+          guardarDoc('listc', { list: q.trim() });
+          await reply(`✅ La lista de comandos del !menu ha sido cambiada a: ${q.trim()}`);
+        }
         else if(command === "guardarnumero")
           {
             const datos = leerDoc('numero', { number: '' })
@@ -2992,23 +2926,6 @@ try {
             guardarDoc('numero', datos)
 
           }
-          else if(command === "list-commands")
-          {
-            const ownerx = '595976263095@s.whatsapp.net'
-            const quien = msgl.key.remoteJid.split('@')[0]
-            if(!quien === ownerx)
-            {
-              return reply("❌ Solo el dueño del bot puede utilizar este comando.")
-            }
-            
-            if(!q) return reply("❌ Debes escribir el numero de comandos.")
-            if(isNaN(q)) return reply("❌ Solo puede ser números.")
-            const datos = leerDoc('listc', {list: ''})
-            datos['list'] = (datos['list'] || '') + q
-            guardarDoc('listc', datos)
-            await reply("✅ La lista de comandos del !menu ha sido cambiada a:" + q)
-          }
-          else if(command === "")
           else if(command === "ver")
             {
               const leerN = leerDoc('numero', { number: '' })
@@ -3489,19 +3406,13 @@ try {
         } catch (e) {
           await reply(`❌ ${e.message}`);
         }
-      }  else if (command === 'subbots') {
+      }
+      else if (command === 'subbots') {
         if (!esOwnerGlobal) { await reply('❌ Solo el dueño puede ver la lista.'); continue; }
         const lista = [...subBots.keys()];
         await reply(lista.length
           ? `🤖 *SUBBOTS (${lista.length}/${MAX_SUBBOTS}):*\n` + lista.map((n) => `• +${n}`).join('\n')
           : '🤖 No hay subbots activos.');
-      }
-      else if(command === "random-link")
-      {
-        const res = await fetch('https://www.boredapi.com/api/activity')
-        const json = await res.json()
-       
-        await sock.sendMessage(from, {text: `✔ Link: ${json.link || 'No encontrado'}`})
       }
 
       else if(command === "reiniciar")
@@ -3548,10 +3459,7 @@ try {
   await cargarDoc('datos', {});
   await cargarDoc('tratos', { tratos: {} });
   await cargarDoc('numero', { number: '' });
-  await cargarDoc('menumedia', {});
-  await cargarDoc('economia', { users: {} });   // extras: economía
-  await cargarDoc('extras', {});                // extras: antilink por grupo + recordatorios
-  extras.iniciar();
+  await cargarDoc('listc', { list: '' });
   leerbot = leerDatos();
   bot_name = leerbot.name;
   subbot_name = leerbot.subbotname;
