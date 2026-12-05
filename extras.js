@@ -65,11 +65,13 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     return numDe(jid);
   }
   const jidEmisor = (sock, msg) => (msg.key.fromMe ? sock.user?.id : (msg.key.participantAlt || msg.key.participant || msg.key.remoteJid));
-  async function permisosGrupo(sock, from, senderJid) {
+
+  async function permisosGrupo(sock, from, senderJid, rawParticipant = '') {
     const meta = await metaGrupo(sock, from);
     const coincide = (p, n) => !!n && [p.id, p.lid, p.phoneNumber].filter(Boolean).map(numDe).includes(n);
-    const yo = numDe(sock.user?.id), yoLid = numDe(sock.user?.lid), s = numDe(senderJid);
-    const sp = meta.participants.find((p) => coincide(p, s));
+    const yo = numDe(sock.user?.id), yoLid = numDe(sock.user?.lid);
+    const s = numDe(senderJid), sRaw = numDe(rawParticipant);
+    const sp = meta.participants.find((p) => coincide(p, s) || coincide(p, sRaw));
     const bp = meta.participants.find((p) => coincide(p, yo) || coincide(p, yoLid));
     const esOwnerGrupo = !!(s && (numDe(meta.owner) === s || sp?.admin === 'superadmin'));
     const jidKick = sp?.id || sp?.phoneNumber || senderJid;
@@ -190,25 +192,44 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
       const id = await idDe(sock, from, sJid);
       if (!id) return false;
 
+      // Extraer texto + vista previa de enlace por si WhatsApp lo manda en extendedTextMessage
+      const extMsg = msg.message?.extendedTextMessage || {};
+      const textoCompleto = [
+        texto,
+        extMsg.text,
+        extMsg.matchedText,
+        extMsg.canonicalUrl,
+        msg.message?.imageMessage?.caption,
+        msg.message?.videoMessage?.caption
+      ].filter(Boolean).join(' ');
+
       // Antilink
       const g = ext.grupos[from];
-      if (from.endsWith('@g.us') && g?.antilink && RE_LINK.test(texto) && id !== OWNER_NUM) {
-        const { admin, botAdmin, jidKick } = await permisosGrupo(sock, from, sJid);
-        if (!admin && botAdmin) {
-          try { await sock.sendMessage(from, { delete: msg.key }); } catch {}
-          if (g.antilink === 'kick') {
-            try {
-              await sock.groupParticipantsUpdate(from, [jidKick], 'remove');
-              await sock.sendMessage(from, { text: `🚫 @${numDe(jidKick)} fue expulsado por enviar enlaces.`, mentions: [jidKick] });
-            } catch (e) {
-              console.error('[antilink kick]', e.message);
-              await sock.sendMessage(from, { text: `🚫 @${numDe(jidKick)} no se permiten enlaces en este grupo.`, mentions: [jidKick] });
-            }
-          } else {
-            await sock.sendMessage(from, { text: `🚫 @${numDe(sJid)} no se permiten enlaces en este grupo.`, mentions: [sJid] });
-          }
-          return true;
+      if (from.endsWith('@g.us') && g?.antilink && RE_LINK.test(textoCompleto)) {
+        if (id === OWNER_NUM) return false;
+        const { admin, botAdmin, jidKick } = await permisosGrupo(sock, from, sJid, msg.key.participant);
+        if (admin) return false;
+        if (!botAdmin) {
+          console.log('[antilink] El bot no figura como admin en', from);
+          return false;
         }
+        try {
+          await sock.sendMessage(from, { delete: msg.key });
+        } catch (e) {
+          console.error('[antilink delete]', e.message);
+        }
+        if (g.antilink === 'kick') {
+          try {
+            await sock.groupParticipantsUpdate(from, [jidKick], 'remove');
+            await sock.sendMessage(from, { text: `🚫 @${numDe(jidKick)} fue expulsado por enviar enlaces.`, mentions: [jidKick] });
+          } catch (e) {
+            console.error('[antilink kick]', e.message);
+            await sock.sendMessage(from, { text: `🚫 @${numDe(jidKick)} no se permiten enlaces en este grupo.`, mentions: [jidKick] });
+          }
+        } else {
+          await sock.sendMessage(from, { text: `🚫 @${numDe(sJid)} no se permiten enlaces en este grupo.`, mentions: [sJid] });
+        }
+        return true;
       }
 
       // XP por mensaje (cooldown 25 s)
@@ -457,7 +478,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
   // ── Antilink ──
   alias('antilink', async (c) => {
     if (!c.from.endsWith('@g.us')) return c.reply('⚠️ Solo funciona en grupos.');
-    const { admin, botAdmin } = await permisosGrupo(c.sock, c.from, c.jid);
+    const { admin, botAdmin } = await permisosGrupo(c.sock, c.from, c.jid, c.msg.key.participant);
     if (!admin && !c.esOwner) return c.reply('⛔ Solo los admins del grupo pueden usar esto.');
     const modo = (c.args[0] || '').toLowerCase();
     const g = (ext.grupos[c.from] = ext.grupos[c.from] || {});
