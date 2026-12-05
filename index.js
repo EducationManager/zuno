@@ -142,7 +142,7 @@ const guardar = (db) => guardarDoc('tratos', db);
 // ── Módulo de extras (economía, tienda, ahorcado, antilink, noticias, tts, recordatorios) ──
 const extras = require('./extras.js')({ leerDoc, guardarDoc, numDe, OWNER_NUM, PREFIX });
 
-// ── Módulo de duelos con economía, armas, tienda y apuestas ──────────────────
+// ── Módulo de duelos con economía, armas, tienda, apuestas y +300 coins al ganar ──
 const crearSistemaDuelo = require('./duelo.js');
 const duelo = crearSistemaDuelo({ leerDoc, guardarDoc, numDe });
 
@@ -810,9 +810,6 @@ async function webpAImagen(webpBuffer, formato = 'png') {
 }
 
 // ── Agrega el EXIF del sticker (nombre del pack) a un WebP, garantizando un contenedor válido ──
-// ffmpeg devuelve a veces un WebP "simple" (solo 'VP8 ' / 'VP8L', p. ej. imágenes cuadradas y opacas).
-// Un EXIF pegado a ese formato NO es un WebP válido y WhatsApp rechaza el sticker. Se arma el VP8X
-// (con la bandera EXIF) cuando falta. Si algo falla, se devuelve el WebP original sin tocar.
 function ponerExifWebp(webp, exif) {
   try {
     if (webp.length < 20 || webp.toString('ascii', 0, 4) !== 'RIFF' || webp.toString('ascii', 8, 12) !== 'WEBP') {
@@ -1443,7 +1440,6 @@ async function leonBotStart(opts = {}) {
         const q = args.join(' ');
 
         // ── Permisos ──────────────────────────────────────────────────────────
-        // esOwnerGlobal: tú (dueño principal). esOwner: dueño de ESTE bot (tú, o el número del subbot).
         const senderN = numDe(msg.key.participantAlt || msg.key.participant || msg.key.remoteJid);
         const botN = numDe(sock.user?.id);
         const owners = (leerDatos().owners || []).map(String);
@@ -1513,7 +1509,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
         // Extras: economía, tienda, ahorcado, antilink, noticias, tts, recordatorios
         if (await extras.comando({ sock, msg, from, command, args, q, reply, contenido, esOwner, esOwnerGlobal, botId })) continue;
 
-        // Duelos con economía, armas, tienda y apuestas
+        // Duelos con economía, armas, tienda, apuestas y +300 coins al ganar
         if (await duelo.manejarComando({ sock, msg, from, command, args, q, reply, contenido })) continue;
 
         if (command === 'setownerbot') {
@@ -1528,23 +1524,18 @@ if (command === 'setmenu' || command === 'resetmenu') {
             continue;
           }
 
-          // 1. Leer lo que ya hay en datos.json (o empezar vacío)
           const datos = leerDatos();
-
-          // 2. Verificar si existe en WhatsApp (con await, porque onWhatsApp es asíncrono)
           const [veri] = await sock.onWhatsApp(numeroW);
           if (!veri?.exists) {
             await reply('Ese numero no existe.');
             continue;
           }
 
-          // 3. Guardar el número en la lista de owners sin repetirlo
           datos.owners = datos.owners || [];
           if (!datos.owners.includes(numeroW)) {
             datos.owners.push(numeroW);
           }
 
-          // 4. Escribir en datos.json
           guardarDatos(datos);
 
           await reply(`El numero: ${numeroW} Ha sido añadido correctamente.`);
@@ -1810,9 +1801,6 @@ if (command === 'setmenu' || command === 'resetmenu') {
         await reply(`🏓 Pong! (${Math.max(t, 0)} ms)`);
 
         } else if (command === 'tiktok') {
-          const ctx = contenido.extendedTextMessage?.contextInfo;
-          const quoteado = ctx?.quotedMessage
-
           if (!q) {
             await reply('⚡ *_Utilities_* ⚡\n\n❌ Uso: !tiktok <URL>');
             continue;
@@ -1945,7 +1933,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!impostor* <1|2>',
               '*!que-hacer*',
               '*!elegir* <op1 | op2 | op3>',
-              '*!duelo* <@usuario> [apuesta] / *tienda* / *equipar* / *equipo*'
+              '*!duelo* <@usuario> [apuesta] / *!comprarbotiquin* / *!armas* / *!equipar* / *!equipo*'
             ]) +
             seccion('⚔️  𝗔𝗖𝗖𝗜𝗢𝗡𝗘𝗦', [
               '*!insultar* <@usuario>',
@@ -2328,8 +2316,6 @@ try {
             : (msg.key.participant || msg.key.remoteJid);
           const soloNum = (jid) => String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '');
 
-          // "url" = GIF fijo (mp4) | "api" = GIF aleatorio de nekos.best
-          // "texto" = con mención | "solo" = sin mención (si no lo tiene, la mención es obligatoria)
           const acciones = {
             insultar:    { url: 'https://i.imgur.com/IZl6vuY.mp4', texto: 'insulta a' },
             bofetada:    { url: 'https://i.giphy.com/k1uYB5LvlBZqU.mp4', texto: 'le da una bofetada a' },
@@ -2374,7 +2360,6 @@ try {
 
           const act = acciones[command];
 
-          // ¿Hay una mención válida (de otra persona)?
           const conMencion = !!mencion && soloNum(mencion) !== soloNum(autorJid);
           if (mencion && !conMencion && !act.solo) {
             await reply('⚡ *_GAMES_* ⚡\n\n❌ Menciona a *otra* persona.');
@@ -2385,7 +2370,6 @@ try {
             continue;
           }
 
-          // Baja un GIF y lo convierte a MP4 (WhatsApp solo reproduce MP4)
           const gifAMp4 = async (urlGif) => {
             const res = await fetch(urlGif, { headers: { 'User-Agent': 'LeonBot' } });
             if (!res.ok) throw new Error(`No pude bajar el GIF (${res.status})`);
@@ -2943,10 +2927,8 @@ try {
               continue;
             }
 
-            // 1) Stickers creados por este bot: audio guardado en memoria
             let audio = audioPorSticker.get(idCitado) || null;
 
-            // 2) Resto: buscar el AudioMessage dentro de los bytes crudos y descargarlo
             if (!audio) {
               let audioMsg = citado.stickerMessage?.audioMessage?.mediaKey ? citado.stickerMessage.audioMessage : null;
               if (!audioMsg) {
