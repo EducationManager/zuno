@@ -3481,8 +3481,9 @@ try {
       else if(command === "randomactivity")
       {
         const res = await fetch('https://www.boredapi.com/api/activity')
-        const json = res.json()
-        await sock.sendMessage(from, {text: json.activity})
+        const json = await res.json()
+        await sock.sendMessage(from, {text: `⏳ Actividad: ${json.activity}`})
+        await sock.sendMessage(from, {text: `✔ Link: ${json.link}`})
       }
       else if(command === "reiniciar")
       {
