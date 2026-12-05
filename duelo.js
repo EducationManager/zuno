@@ -1,130 +1,361 @@
-// duelo.js - Sistema completo de !duelo con economía, armas, tienda, apuestas y turnos
+'use strict';
 
-const ARMAS_TIENDA = {
-  cuchillo: {
-    id: 'cuchillo',
-    nombre: 'Cuchillo Oxidado',
-    emoji: '🗡️',
-    precio: 250,
-    danoMin: 18,
-    danoMax: 28,
-    critChance: 0.12,
-    esquivaBonus: 0.05
+/**
+ * Sistema de Duelos con:
+ * - Armas y botiquines comprables con coins de economía
+ * - Apuestas o duelos amistosos
+ * - +300 coins de recompensa base para el ganador
+ * - Lectura/escritura fresca de economía (funciona si ganas dinero con !trabajar en medio del duelo)
+ * - Soporte correcto en chats privados y grupos
+ */
+
+const ARMAS = {
+  puno: {
+    id: 'puno',
+    nombre: 'Puños de Acero',
+    emoji: '🥊',
+    precio: 0,
+    danoMin: 14,
+    danoMax: 22,
+    criticoProb: 0.12,
+    criticoMult: 1.5,
+    descripcion: 'Arma inicial gratuita. Equilibrada y confiable.'
   },
-  pistola: {
-    id: 'pistola',
-    nombre: 'Pistola 9mm',
-    emoji: '🔫',
-    precio: 600,
-    danoMin: 26,
-    danoMax: 38,
-    critChance: 0.18,
-    esquivaBonus: 0.03
+  espada: {
+    id: 'espada',
+    nombre: 'Espada Flamígera',
+    emoji: '⚔️',
+    precio: 450,
+    danoMin: 22,
+    danoMax: 32,
+    criticoProb: 0.18,
+    criticoMult: 1.6,
+    descripcion: 'Buen daño base y probabilidad crítica decente.'
   },
-  escopeta: {
-    id: 'escopeta',
-    nombre: 'Escopeta Recortada',
-    emoji: '💥',
-    precio: 1200,
-    danoMin: 34,
+  arco: {
+    id: 'arco',
+    nombre: 'Arco Cazador',
+    emoji: '🏹',
+    precio: 700,
+    danoMin: 20,
+    danoMax: 36,
+    criticoProb: 0.28,
+    criticoMult: 1.75,
+    descripcion: 'Alta probabilidad de golpe crítico.'
+  },
+  martillo: {
+    id: 'martillo',
+    nombre: 'Martillo Titán',
+    emoji: '🔨',
+    precio: 1100,
+    danoMin: 30,
+    danoMax: 44,
+    criticoProb: 0.15,
+    criticoMult: 1.65,
+    descripcion: 'Golpes pesados devastadores.'
+  },
+  guadaña: {
+    id: 'guadana',
+    nombre: 'Guadaña Abisal',
+    emoji: ' scythe'.trim(),
+    precio: 1800,
+    danoMin: 36,
     danoMax: 52,
-    critChance: 0.22,
-    esquivaBonus: 0.0
-  },
-  rifle: {
-    id: 'rifle',
-    nombre: 'Rifle de Asalto',
-    emoji: '🎯',
-    precio: 2400,
-    danoMin: 42,
-    danoMax: 60,
-    critChance: 0.28,
-    esquivaBonus: 0.04
-  },
-  chaleco: {
-    id: 'chaleco',
-    nombre: 'Chaleco Táctico',
-    emoji: '🦺',
-    precio: 800,
-    tipo: 'defensa',
-    reduccion: 0.22,
-    descripcion: 'Reduce el daño recibido un 22% en duelos.'
+    criticoProb: 0.25,
+    criticoMult: 1.85,
+    descripcion: 'Arma letal de alto nivel.'
+  }
+};
+
+const BOTIQUINES = {
+  venda: {
+    id: 'venda',
+    nombre: 'Venda Rápida',
+    emoji: '🩹',
+    precio: 120,
+    cura: 25,
+    descripcion: 'Recupera +25 HP en tu turno.'
   },
   botiquin: {
     id: 'botiquin',
-    nombre: 'Botiquín Rápido',
-    emoji: '🩹',
-    precio: 350,
-    tipo: 'consumible',
-    curacion: 35,
-    descripcion: 'Cura 35 HP durante tu turno (se consume al usarse).'
+    nombre: 'Botiquín Médico',
+    emoji: '🩺',
+    precio: 260,
+    cura: 45,
+    descripcion: 'Recupera +45 HP en tu turno.'
+  },
+  elixir: {
+    id: 'elixir',
+    nombre: 'Elixir Vital',
+    emoji: '🧪',
+    precio: 500,
+    cura: 75,
+    descripcion: 'Recupera +75 HP en tu turno.'
   }
 };
 
-const ARMA_BASE = {
-  id: 'punos',
-  nombre: 'Puños Limpios',
-  emoji: '🥊',
-  precio: 0,
-  danoMin: 14,
-  danoMax: 22,
-  critChance: 0.10,
-  esquivaBonus: 0.05
-};
-
-const DUELO_TIMEOUT_MS = 2 * 60 * 1000; // 2 min para aceptar o jugar turno
-const COOLDOWN_DUELO_MS = 20 * 1000;   // 20s entre duelos por usuario
+const PRECIO_BOTIQUIN_DEFECTO = 260;
+const CURA_BOTIQUIN_DEFECTO = 45;
+const RECOMPENSA_VICTORIA = 300;
+const COOLDOWN_DUELO_MS = 15 * 1000;
+const TIEMPO_RETO_MS = 60 * 1000;
 
 function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
-  const retosPendientes = new Map(); // retoId -> objeto reto
-  const duelosActivos = new Map();   // chatJid -> estado del duelo en curso
-  const cooldowns = new Map();       // num -> timestamp último duelo
+  const retosPendientes = new Map(); // chatJid -> reto
+  const duelosActivos = new Map();  // chatJid -> duelo
+  const cooldowns = new Map();       // num -> timestamp
 
-  const normNum = (jid = '') => numDe(jid);
-  const tagNum = (num = '') => `@${String(num).replace(/\D/g, '')}`;
+  const normNum = (jidOrNum = '') => {
+    if (typeof numDe === 'function') {
+      const n = numDe(jidOrNum);
+      if (n) return String(n);
+    }
+    return String(jidOrNum || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+  };
+
+  const tagNum = (num = '') => `@${String(num || '').replace(/\D/g, '')}`;
+
+  const toJid = (num = '') => `${String(num || '').replace(/\D/g, '')}@s.whatsapp.net`;
 
   function getEconDoc() {
-    const doc = leerDoc('economia', { users: {} });
-    if (!doc || typeof doc !== 'object') return { users: {} };
-    if (!doc.users || typeof doc.users !== 'object') doc.users = {};
-    return doc;
+    const raw = leerDoc('economia', { users: {} });
+    if (!raw || typeof raw !== 'object') return { users: {} };
+    if (!raw.users || typeof raw.users !== 'object') raw.users = {};
+    return raw;
   }
 
   function asegurarUsuario(doc, num) {
-    if (!doc.users[num] || typeof doc.users[num] !== 'object') {
-      doc.users[num] = {
+    const limpio = normNum(num);
+    if (!doc.users[limpio]) {
+      doc.users[limpio] = {
         wallet: 0,
         bank: 0,
         xp: 0,
-        armas: ['punos'],
-        armaEquipada: 'punos',
-        chaleco: false,
-        botiquines: 0,
+        armas: ['puno'],
+        armaEquipada: 'puno',
+        botiquines: {
+          venda: 0,
+          botiquin: 1,
+          elixir: 0
+        },
         duelosGanados: 0,
         duelosPerdidos: 0
       };
     }
-    const u = doc.users[num];
-    if (typeof u.wallet !== 'number' || Number.isNaN(u.wallet)) u.wallet = 0;
+
+    const u = doc.users[limpio];
+    // Sincroniza si algún otro módulo usó saldo/coins/balance
+    const saldoAlternativo = Number(u.saldo ?? u.coins ?? u.balance ?? 0);
+    if (typeof u.wallet !== 'number' || Number.isNaN(u.wallet)) {
+      u.wallet = Number.isFinite(saldoAlternativo) ? Math.max(0, saldoAlternativo) : 0;
+    } else if (u.wallet === 0 && saldoAlternativo > 0) {
+      u.wallet = saldoAlternativo;
+    }
+
     if (typeof u.bank !== 'number' || Number.isNaN(u.bank)) u.bank = 0;
     if (typeof u.xp !== 'number' || Number.isNaN(u.xp)) u.xp = 0;
-    if (!Array.isArray(u.armas)) u.armas = ['punos'];
-    if (!u.armas.includes('punos')) u.armas.unshift('punos');
-    if (!u.armaEquipada || !u.armas.includes(u.armaEquipada)) u.armaEquipada = 'punos';
-    if (typeof u.chaleco !== 'boolean') u.chaleco = false;
-    if (typeof u.botiquines !== 'number' || Number.isNaN(u.botiquines)) u.botiquines = 0;
+    if (!Array.isArray(u.armas) || !u.armas.length) u.armas = ['puno'];
+    if (!u.armas.includes('puno')) u.armas.unshift('puno');
+    if (!u.armaEquipada || !ARMAS[u.armaEquipada]) u.armaEquipada = 'puno';
+    if (!u.botiquines || typeof u.botiquines !== 'object') {
+      u.botiquines = { venda: 0, botiquin: 1, elixir: 0 };
+    } else {
+      u.botiquines.venda = Number(u.botiquines.venda || 0);
+      u.botiquines.botiquin = Number(u.botiquines.botiquin || 0);
+      u.botiquines.elixir = Number(u.botiquines.elixir || 0);
+    }
     if (typeof u.duelosGanados !== 'number') u.duelosGanados = 0;
     if (typeof u.duelosPerdidos !== 'number') u.duelosPerdidos = 0;
+
     return u;
   }
 
-  function obtenerArma(userObj) {
-    const id = userObj?.armaEquipada || 'punos';
-    if (id === 'punos') return ARMA_BASE;
-    return ARMAS_TIENDA[id] || ARMA_BASE;
+  function obtenerSaldoActual(num) {
+    const doc = getEconDoc();
+    const u = asegurarUsuario(doc, num);
+    return Number(u.wallet || 0);
   }
 
-  function extraerObjetivoJid(msg, contenido, args) {
+  function totalBotiquines(u) {
+    const b = u?.botiquines || {};
+    return Number(b.venda || 0) + Number(b.botiquin || 0) + Number(b.elixir || 0);
+  }
+
+  function limpiarDueloChat(chatJid) {
+    const d = duelosActivos.get(chatJid);
+    if (d?.timer) clearTimeout(d.timer);
+    duelosActivos.delete(chatJid);
+
+    const r = retosPendientes.get(chatJid);
+    if (r?.timer) clearTimeout(r.timer);
+    retosPendientes.delete(chatJid);
+  }
+
+  function formatearEstadoDuelo(duelo) {
+    const p1 = duelo.p1;
+    const p2 = duelo.p2;
+    const turnoActual = duelo[duelo.turno];
+    return (
+      `⚔️ *DUELO EN CURSO* ⚔️\n` +
+      (duelo.apuesta > 0 ? `💰 *Apuesta:* $${duelo.apuesta.toLocaleString('es-PY')} coins\n` : `🎮 *Modo:* Amistoso (+$${RECOMPENSA_VICTORIA} premio)\n`) +
+      `\n${p1.arma.emoji} *${tagNum(p1.num)}:* ❤️ ${Math.max(0, p1.hp)}/${p1.maxHp} HP | 🩺 Botiquines: ${p1.botiquines}\n` +
+      `${p2.arma.emoji} *${tagNum(p2.num)}:* ❤️ ${Math.max(0, p2.hp)}/${p2.maxHp} HP | 🩺 Botiquines: ${p2.botiquines}\n` +
+      `\n👉 *Turno de:* ${tagNum(turnoActual.num)}\n` +
+      `Usa: *!atacar*, *!curar* (o *!botiquin*), *!esquivar* o *!rendirse*`
+    );
+  }
+
+  async function finalizarDuelo(sock, chatJid, duelo, ganadorKey, motivo = '') {
+    limpiarDueloChat(chatJid);
+
+    const perdedorKey = ganadorKey === 'p1' ? 'p2' : 'p1';
+    const ganador = duelo[ganadorKey];
+    const perdedor = duelo[perdedorKey];
+    const apuesta = Number(duelo.apuesta || 0);
+
+    // Lectura fresca desde economía para no pisar ganancias de !trabajar / !crimen / !daily
+    const doc = getEconDoc();
+    const uGanador = asegurarUsuario(doc, ganador.num);
+    const uPerdedor = asegurarUsuario(doc, perdedor.num);
+
+    let cobradoPerdedor = 0;
+    if (apuesta > 0) {
+      cobradoPerdedor = Math.min(Number(uPerdedor.wallet || 0), apuesta);
+      uPerdedor.wallet = Math.max(0, Number(uPerdedor.wallet || 0) - cobradoPerdedor);
+      uPerdedor.coins = uPerdedor.wallet;
+      uPerdedor.saldo = uPerdedor.wallet;
+
+      // Apuesta devuelta + apuesta cobrada del rival + 300 coins de premio por victoria
+      uGanador.wallet = Number(uGanador.wallet || 0) + apuesta + cobradoPerdedor + RECOMPENSA_VICTORIA;
+    } else {
+      // Duelo amistoso: también recibe +300 coins de premio por victoria
+      uGanador.wallet = Number(uGanador.wallet || 0) + RECOMPENSA_VICTORIA;
+    }
+
+    uGanador.coins = uGanador.wallet;
+    uGanador.saldo = uGanador.wallet;
+
+    const xpGanada = 35 + Math.min(65, Math.floor(apuesta / 20));
+    uGanador.duelosGanados += 1;
+    uGanador.xp += xpGanada;
+
+    uPerdedor.duelosPerdidos += 1;
+    uPerdedor.xp += 10;
+
+    guardarDoc('economia', doc);
+
+    cooldowns.set(ganador.num, Date.now());
+    cooldowns.set(perdedor.num, Date.now());
+
+    const totalGanado = apuesta > 0
+      ? (apuesta + cobradoPerdedor + RECOMPENSA_VICTORIA)
+      : RECOMPENSA_VICTORIA;
+
+    const texto =
+      `🏆 *¡DUELO TERMINADO!* 🏆\n` +
+      (motivo ? `_${motivo}_\n\n` : '\n') +
+      `🥇 *Ganador:* ${tagNum(ganador.num)} (${ganador.arma.emoji} ${ganador.arma.nombre})\n` +
+      `💀 *Derrotado:* ${tagNum(perdedor.num)} (${perdedor.arma.emoji} ${perdedor.arma.nombre})\n` +
+      `🎁 *Premio por victoria:* +$${RECOMPENSA_VICTORIA.toLocaleString('es-PY')} coins\n` +
+      (apuesta > 0
+        ? `💰 *Apuesta cobrada:* +$${(apuesta + cobradoPerdedor).toLocaleString('es-PY')}\n` +
+          `🤑 *Total recibido:* *+$${totalGanado.toLocaleString('es-PY')} coins*\n` +
+          `💳 *Saldo actual del ganador:* $${Number(uGanador.wallet).toLocaleString('es-PY')} coins`
+        : `🎮 *Duelo amistoso* — Total recibido: *+$${RECOMPENSA_VICTORIA.toLocaleString('es-PY')} coins*\n` +
+          `💳 *Saldo actual del ganador:* $${Number(uGanador.wallet).toLocaleString('es-PY')} coins`) +
+      `\n✨ *XP ganado:* +${xpGanada} XP para el ganador`;
+
+    await sock.sendMessage(chatJid, {
+      text,
+      mentions: [ganador.jid, perdedor.jid]
+    });
+  }
+
+  function programarTimeoutTurno(sock, chatJid, duelo) {
+    if (duelo.timer) clearTimeout(duelo.timer);
+    duelo.timer = setTimeout(async () => {
+      const actual = duelosActivos.get(chatJid);
+      if (!actual || actual.id !== duelo.id) return;
+      const activoKey = actual.turno;
+      const ganadorKey = activoKey === 'p1' ? 'p2' : 'p1';
+      await finalizarDuelo(
+        sock,
+        chatJid,
+        actual,
+        ganadorKey,
+        `${tagNum(actual[activoKey].num)} tardó demasiado en actuar.`
+      );
+    }, 90 * 1000);
+  }
+
+  async function iniciarDueloDesdeReto(sock, chatJid, reto, reply) {
+    retosPendientes.delete(chatJid);
+    if (reto.timer) clearTimeout(reto.timer);
+
+    // Revalidar saldos frescos justo antes de iniciar
+    const doc = getEconDoc();
+    const u1 = asegurarUsuario(doc, reto.p1Num);
+    const u2 = asegurarUsuario(doc, reto.p2Num);
+    const apuesta = Number(reto.apuesta || 0);
+
+    if (apuesta > 0) {
+      if (Number(u1.wallet) < apuesta) {
+        return reply(`❌ ${tagNum(reto.p1Num)} ya no tiene $${apuesta.toLocaleString('es-PY')} coins para la apuesta.`);
+      }
+      if (Number(u2.wallet) < apuesta) {
+        return reply(`❌ ${tagNum(reto.p2Num)} ya no tiene $${apuesta.toLocaleString('es-PY')} coins para la apuesta.`);
+      }
+      u1.wallet -= apuesta;
+      u1.coins = u1.wallet;
+      u1.saldo = u1.wallet;
+      guardarDoc('economia', doc);
+    }
+
+    const arma1 = ARMAS[u1.armaEquipada] || ARMAS.puno;
+    const arma2 = ARMAS[u2.armaEquipada] || ARMAS.puno;
+
+    const nuevoDuelo = {
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      chatJid,
+      apuesta,
+      turno: 'p1',
+      timer: null,
+      p1: {
+        num: reto.p1Num,
+        jid: reto.p1Jid,
+        hp: 100,
+        maxHp: 100,
+        arma: arma1,
+        botiquines: totalBotiquines(u1),
+        esquivando: false
+      },
+      p2: {
+        num: reto.p2Num,
+        jid: reto.p2Jid,
+        hp: 100,
+        maxHp: 100,
+        arma: arma2,
+        botiquines: totalBotiquines(u2),
+        esquivando: false
+      }
+    };
+
+    duelosActivos.set(chatJid, nuevoDuelo);
+    programarTimeoutTurno(sock, chatJid, nuevoDuelo);
+
+    await sock.sendMessage(chatJid, {
+      text:
+        `🔥 *¡EL DUELO HA COMENZADO!* 🔥\n\n` +
+        `${arma1.emoji} ${tagNum(nuevoDuelo.p1.num)} (*${arma1.nombre}*)\n` +
+        `          VS\n` +
+        `${arma2.emoji} ${tagNum(nuevoDuelo.p2.num)} (*${arma2.nombre}*)\n` +
+        (apuesta > 0 ? `\n💰 *Pozo en juego:* $${apuesta.toLocaleString('es-PY')} coins\n` : `\n🎁 *Premio al ganador:* +$${RECOMPENSA_VICTORIA} coins\n`) +
+        `\n${formatearEstadoDuelo(nuevoDuelo)}`,
+      mentions: [nuevoDuelo.p1.jid, nuevoDuelo.p2.jid]
+    });
+  }
+
+  function resolverObjetivo(msg, contenido, args, esPrivado, from) {
     const ctx =
       contenido?.extendedTextMessage?.contextInfo ||
       Object.values(contenido || {}).find((v) => v && typeof v === 'object' && v.contextInfo)?.contextInfo;
@@ -135,591 +366,492 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
     if (ctx?.participant) {
       return ctx.participant;
     }
-    const candidato = (args[0] || '').replace(/\D/g, '');
-    if (candidato.length >= 7) {
-      return `${candidato}@s.whatsapp.net`;
+
+    for (const a of args || []) {
+      const digits = String(a || '').replace(/\D/g, '');
+      if (digits.length >= 7 && digits.length <= 15) {
+        return toJid(digits);
+      }
     }
+
+    if (esPrivado) {
+      return from;
+    }
+
     return null;
   }
 
-  function usuarioEnDuelo(num) {
-    for (const d of duelosActivos.values()) {
-      if (d.p1.num === num || d.p2.num === num) return true;
-    }
-    for (const r of retosPendientes.values()) {
-      if (r.retadorNum === num || r.objetivoNum === num) return true;
-    }
-    return false;
-  }
+  async function manejarComando({ sock, msg, from, command, args = [], q = '', reply, contenido = {} }) {
+    const cmd = String(command || '').toLowerCase();
+    const comandosDuelo = [
+      'duelo', 'retar', 'aceptar', 'rechazar',
+      'atacar', 'pegar', 'golpear',
+      'curar', 'botiquin', 'comprarbotiquin', 'comprabotiquin',
+      'esquivar', 'rendirse', 'estadoduelo',
+      'armas', 'tiendaarmas', 'comprararma', 'equipar', 'equipo'
+    ];
 
-  function limpiarReto(retoId) {
-    const r = retosPendientes.get(retoId);
-    if (r?.timer) clearTimeout(r.timer);
-    retosPendientes.delete(retoId);
-  }
+    if (!comandosDuelo.includes(cmd)) return false;
 
-  function limpiarDueloChat(chatJid) {
-    const d = duelosActivos.get(chatJid);
-    if (d?.timer) clearTimeout(d.timer);
-    duelosActivos.delete(chatJid);
-  }
+    const esPrivado = !String(from || '').endsWith('@g.us');
+    const botJidLimpio = sock.user?.id
+      ? `${String(sock.user.id).split(':')[0].split('@')[0]}@s.whatsapp.net`
+      : '';
 
-  function randInt(min, max) {
-    return Math.floor(Math.random() * (max - min + 1)) + min;
-  }
+    // Corrección clave para chat privado:
+    // En privado, si fromMe es falso, el que envía el mensaje es la otra persona (from), no msg.key.remoteJid confundido con el bot.
+    const autorJid = msg.key.fromMe
+      ? (botJidLimpio || msg.key.participant || from)
+      : (esPrivado ? from : (msg.key.participant || msg.key.participantAlt || from));
 
-  function barraHp(hp, maxHp = 100) {
-    const pct = Math.max(0, Math.min(1, hp / maxHp));
-    const llenos = Math.round(pct * 10);
-    return '🟩'.repeat(llenos) + '⬜'.repeat(10 - llenos) + ` ${Math.max(0, hp)}/${maxHp}`;
-  }
+    const autorNum = normNum(msg.key.participantAlt || autorJid);
 
-  async function finalizarDuelo(sock, chatJid, duelo, ganadorKey, motivo = '') {
-    limpiarDueloChat(chatJid);
+    // ── Ver armas disponibles ──
+    if (cmd === 'armas' || cmd === 'tiendaarmas') {
+      const doc = getEconDoc();
+      const u = asegurarUsuario(doc, autorNum);
+      guardarDoc('economia', doc);
 
-    const perdedorKey = ganadorKey === 'p1' ? 'p2' : 'p1';
-    const ganador = duelo[ganadorKey];
-    const perdedor = duelo[perdedorKey];
-    const apuesta = duelo.apuesta || 0;
-
-    const doc = getEconDoc();
-    const uGanador = asegurarUsuario(doc, ganador.num);
-    const uPerdedor = asegurarUsuario(doc, perdedor.num);
-
-    if (apuesta > 0) {
-      const cobradoPerdedor = Math.min(uPerdedor.wallet, apuesta);
-      uPerdedor.wallet = Math.max(0, uPerdedor.wallet - cobradoPerdedor);
-      uGanador.wallet += apuesta + cobradoPerdedor; // recibe su apuesta + lo apostado por el rival
-    }
-
-    uGanador.duelosGanados += 1;
-    uGanador.xp += 35 + Math.min(65, Math.floor(apuesta / 20));
-    uPerdedor.duelosPerdidos += 1;
-    uPerdedor.xp += 10;
-
-    guardarDoc('economia', doc);
-
-    cooldowns.set(ganador.num, Date.now());
-    cooldowns.set(perdedor.num, Date.now());
-
-    const premioTotal = apuesta > 0 ? apuesta * 2 : 0;
-    const texto =
-      `🏆 *¡DUELO TERMINADO!* 🏆\n` +
-      (motivo ? `_${motivo}_\n\n` : '\n') +
-      `🥇 *Ganador:* ${tagNum(ganador.num)} (${ganador.arma.emoji} ${ganador.arma.nombre})\n` +
-      `💀 *Derrotado:* ${tagNum(perdedor.num)} (${perdedor.arma.emoji} ${perdedor.arma.nombre})\n` +
-      (apuesta > 0
-        ? `💰 *Apuesta por jugador:* $${apuesta.toLocaleString('es-PY')}\n` +
-          `🤑 *Botín ganado:* *+$${premioTotal.toLocaleString('es-PY')}*`
-        : `🎮 *Duelo amistoso* (sin apuesta)`) +
-      `\n✨ *XP ganado:* +${35 + Math.min(65, Math.floor(apuesta / 20))} XP para el ganador`;
-
-    await sock.sendMessage(chatJid, {
-      text,
-      mentions: [ganador.jid, perdedor.jid]
-    });
-  }
-
-  function programarTimeoutTurno(sock, chatJid) {
-    const duelo = duelosActivos.get(chatJid);
-    if (!duelo) return;
-    if (duelo.timer) clearTimeout(duelo.timer);
-
-    duelo.timer = setTimeout(async () => {
-      const actual = duelosActivos.get(chatJid);
-      if (!actual || actual.id !== duelo.id) return;
-      const turnoActualKey = actual.turno;
-      const ganadorKey = turnoActualKey === 'p1' ? 'p2' : 'p1';
-      const inactivo = actual[turnoActualKey];
-      await finalizarDuelo(
-        sock,
-        chatJid,
-        actual,
-        ganadorKey,
-        `${tagNum(inactivo.num)} tardó demasiado en actuar y perdió por inactividad.`
-      );
-    }, DUELO_TIMEOUT_MS);
-  }
-
-  function iniciarCombate(sock, chatJid, reto) {
-    limpiarReto(reto.id);
-
-    const doc = getEconDoc();
-    const u1 = asegurarUsuario(doc, reto.retadorNum);
-    const u2 = asegurarUsuario(doc, reto.objetivoNum);
-    const arma1 = obtenerArma(u1);
-    const arma2 = obtenerArma(u2);
-
-    const p1 = {
-      num: reto.retadorNum,
-      jid: reto.retadorJid,
-      hp: 100,
-      maxHp: 100,
-      arma: arma1,
-      chaleco: !!u1.chaleco,
-      botiquines: u1.botiquines || 0,
-      defendiendo: false
-    };
-
-    const p2 = {
-      num: reto.objetivoNum,
-      jid: reto.objetivoJid,
-      hp: 100,
-      maxHp: 100,
-      arma: arma2,
-      chaleco: !!u2.chaleco,
-      botiquines: u2.botiquines || 0,
-      defendiendo: false
-    };
-
-    const primerTurno = Math.random() < 0.5 ? 'p1' : 'p2';
-    const estado = {
-      id: reto.id,
-      chatJid,
-      apuesta: reto.apuesta,
-      turno: primerTurno,
-      ronda: 1,
-      p1,
-      p2,
-      timer: null
-    };
-
-    duelosActivos.set(chatJid, estado);
-    programarTimeoutTurno(sock, chatJid);
-
-    const activo = estado[primerTurno];
-    return sock.sendMessage(chatJid, {
-      text:
-        `⚔️ *¡COMIENZA EL DUELO!* (Ronda 1)\n` +
-        (reto.apuesta > 0 ? `💰 *Pozo en juego:* $${(reto.apuesta * 2).toLocaleString('es-PY')}\n\n` : '\n') +
-        `${tagNum(p1.num)} ${p1.arma.emoji} *${p1.arma.nombre}*\n` +
-        `${barraHp(p1.hp, p1.maxHp)}${p1.chaleco ? '  🦺' : ''}${p1.botiquines > 0 ? `  🩹x${p1.botiquines}` : ''}\n\n` +
-        `${tagNum(p2.num)} ${p2.arma.emoji} *${p2.arma.nombre}*\n` +
-        `${barraHp(p2.hp, p2.maxHp)}${p2.chaleco ? '  🦺' : ''}${p2.botiquines > 0 ? `  🩹x${p2.botiquines}` : ''}\n\n` +
-        `👉 Turno de ${tagNum(activo.num)}\n` +
-        `Usa: *!duelo atacar* | *!duelo cubrir* | *!duelo curar* | *!duelo rendirse*`,
-      mentions: [p1.jid, p2.jid]
-    });
-  }
-
-  async function manejarComando({ sock, msg, from, command, args, q, reply, contenido }) {
-    if (command !== 'duelo') return false;
-
-    const autorJid = msg.key.participant || msg.key.remoteJid;
-    const autorNum = normNum(autorJid);
-    if (!autorNum) {
-      await reply('❌ No pude identificar tu número.');
-      return true;
-    }
-
-    const sub = (args[0] || '').toLowerCase();
-
-    // ── Subcomando: !duelo armas / !duelo tienda ────────────────────────────
-    if (sub === 'armas' || sub === 'tienda') {
-      const lineas = Object.values(ARMAS_TIENDA).map((item) => {
-        if (item.tipo === 'defensa') {
-          return `• *${item.id}* — ${item.emoji} *${item.nombre}* ($${item.precio.toLocaleString('es-PY')})\n  _${item.descripcion}_`;
-        }
-        if (item.tipo === 'consumible') {
-          return `• *${item.id}* — ${item.emoji} *${item.nombre}* ($${item.precio.toLocaleString('es-PY')})\n  _${item.descripcion}_`;
-        }
-        return `• *${item.id}* — ${item.emoji} *${item.nombre}* ($${item.precio.toLocaleString('es-PY')})\n  _Daño: ${item.danoMin}-${item.danoMax} | Crítico: ${Math.round(item.critChance * 100)}%_`;
+      const lineas = Object.values(ARMAS).map((a) => {
+        const tiene = u.armas.includes(a.id);
+        const equipada = u.armaEquipada === a.id;
+        const estado = equipada ? '✅ *EQUIPADA*' : (tiene ? '🎒 *En mochila*' : `💵 $${a.precio.toLocaleString('es-PY')}`);
+        return `${a.emoji} *${a.nombre}* (\`${a.id}\`) — ${estado}\n   ⚔️ Daño: ${a.danoMin}-${a.danoMax} | 💥 Crit: ${Math.round(a.criticoProb * 100)}%\n   _${a.descripcion}_`;
       });
 
       await reply(
-        `🛒 *ARMERÍA Y TIENDA DE DUELOS*\n\n` +
+        `⚔️ *ARSENAL DE DUELOS* ⚔️\n` +
+        `💳 *Tu saldo:* $${Number(u.wallet).toLocaleString('es-PY')} coins\n\n` +
         `${lineas.join('\n\n')}\n\n` +
-        `📌 *Comprar:* \`!duelo comprar <id>\` (ej. \`!duelo comprar pistola\`)\n` +
-        `📌 *Equipar arma:* \`!duelo equipar <id>\` (ej. \`!duelo equipar pistola\`)\n` +
-        `📌 *Tu equipo:* \`!duelo equipo\``
+        `• Comprar: *!comprararma <id>*\n` +
+        `• Equipar: *!equipar <id>*\n` +
+        `• Comprar botiquín: *!comprarbotiquin [venda|botiquin|elixir]*`
       );
       return true;
     }
 
-    // ── Subcomando: !duelo comprar <id> ────────────────────────────────────
-    if (sub === 'comprar') {
-      const idItem = (args[1] || '').toLowerCase();
-      const item = ARMAS_TIENDA[idItem];
-      if (!item) {
-        await reply('❌ Ese artículo no existe. Usa `!duelo tienda` para ver los disponibles.');
+    // ── Comprar arma ──
+    if (cmd === 'comprararma') {
+      const idArma = String(args[0] || '').toLowerCase().trim();
+      const arma = ARMAS[idArma];
+      if (!arma) {
+        await reply(`❌ Arma no encontrada. Usa *!armas* para ver los IDs (\`espada\`, \`arco\`, \`martillo\`, \`guadana\`).`);
         return true;
       }
 
       const doc = getEconDoc();
       const u = asegurarUsuario(doc, autorNum);
 
-      if (item.tipo === 'consumible') {
-        if (u.wallet < item.precio) {
-          await reply(`💸 No tienes suficiente saldo en billetera. Necesitas *$${item.precio.toLocaleString('es-PY')}* (tienes $${u.wallet.toLocaleString('es-PY')}).`);
-          return true;
-        }
-        u.wallet -= item.precio;
-        u.botiquines += 1;
+      if (u.armas.includes(arma.id)) {
+        u.armaEquipada = arma.id;
         guardarDoc('economia', doc);
-        await reply(`✅ Compraste ${item.emoji} *${item.nombre}* por *$${item.precio.toLocaleString('es-PY')}*. (Botiquines: ${u.botiquines})`);
+        await reply(`✅ Ya tenías *${arma.emoji} ${arma.nombre}* y ahora la tienes equipada.`);
         return true;
       }
 
-      if (item.tipo === 'defensa') {
-        if (u.chaleco) {
-          await reply('🦺 Ya tienes un *Chaleco Táctico* activo.');
-          return true;
-        }
-        if (u.wallet < item.precio) {
-          await reply(`💸 No tienes suficiente saldo en billetera. Necesitas *$${item.precio.toLocaleString('es-PY')}* (tienes $${u.wallet.toLocaleString('es-PY')}).`);
-          return true;
-        }
-        u.wallet -= item.precio;
-        u.chaleco = true;
-        guardarDoc('economia', doc);
-        await reply(`✅ Compraste ${item.emoji} *${item.nombre}* por *$${item.precio.toLocaleString('es-PY')}*.`);
-        return true;
-      }
-
-      // Arma
-      if (u.armas.includes(item.id)) {
-        u.armaEquipada = item.id;
-        guardarDoc('economia', doc);
-        await reply(`✅ Ya tenías ${item.emoji} *${item.nombre}*. ¡La dejé equipada!`);
-        return true;
-      }
-
-      if (u.wallet < item.precio) {
-        await reply(`💸 No tienes suficiente saldo en billetera. Necesitas *$${item.precio.toLocaleString('es-PY')}* (tienes $${u.wallet.toLocaleString('es-PY')}).`);
-        return true;
-      }
-
-      u.wallet -= item.precio;
-      u.armas.push(item.id);
-      u.armaEquipada = item.id;
-      guardarDoc('economia', doc);
-
-      await reply(`🎉 Compraste y equipaste ${item.emoji} *${item.nombre}* por *$${item.precio.toLocaleString('es-PY')}*!`);
-      return true;
-    }
-
-    // ── Subcomando: !duelo equipar <id> ────────────────────────────────────
-    if (sub === 'equipar') {
-      const idArma = (args[1] || '').toLowerCase();
-      if (!idArma) {
-        await reply('⚔️ Usa: `!duelo equipar <id_arma>` (ej. `!duelo equipar punos` o `!duelo equipar cuchillo`).');
-        return true;
-      }
-      const doc = getEconDoc();
-      const u = asegurarUsuario(doc, autorNum);
-
-      if (!u.armas.includes(idArma)) {
-        await reply(`❌ No tienes el arma *${idArma}* en tu inventario. Revisa con \`!duelo equipo\`.`);
-        return true;
-      }
-
-      u.armaEquipada = idArma;
-      guardarDoc('economia', doc);
-      const arma = obtenerArma(u);
-      await reply(`⚔️ Arma equipada: ${arma.emoji} *${arma.nombre}*.`);
-      return true;
-    }
-
-    // ── Subcomando: !duelo equipo / !duelo stats ───────────────────────────
-    if (sub === 'equipo' || sub === 'stats') {
-      const doc = getEconDoc();
-      const u = asegurarUsuario(doc, autorNum);
-      const armaAct = obtenerArma(u);
-      const listaArmas = u.armas
-        .map((id) => {
-          const a = id === 'punos' ? ARMA_BASE : ARMAS_TIENDA[id];
-          if (!a) return null;
-          const marca = u.armaEquipada === a.id ? ' *(Equipada)*' : '';
-          return `• ${a.emoji} *${a.nombre}* (\`${a.id}\`)${marca}`;
-        })
-        .filter(Boolean)
-        .join('\n');
-
-      await reply(
-        `🛡️ *EQUIPO DE DUELO — ${tagNum(autorNum)}*\n\n` +
-        `• *Saldo billetera:* $${u.wallet.toLocaleString('es-PY')}\n` +
-        `• *Arma actual:* ${armaAct.emoji} *${armaAct.nombre}*\n` +
-        `• *Chaleco táctico:* ${u.chaleco ? '🦺 Sí (-22% daño)' : 'No'}\n` +
-        `• *Botiquines:* 🩹 ${u.botiquines}\n` +
-        `• *Victorias / Derrotas:* ${u.duelosGanados}V / ${u.duelosPerdidos}D\n\n` +
-        `🎒 *Armas disponibles:*\n${listaArmas}`
-      );
-      return true;
-    }
-
-    // ── Subcomando: !duelo aceptar / !duelo rechazar ────────────────────────
-    if (sub === 'aceptar' || sub === 'rechazar') {
-      let retoEncontrado = null;
-      for (const r of retosPendientes.values()) {
-        if (r.chatJid === from && r.objetivoNum === autorNum) {
-          retoEncontrado = r;
-          break;
-        }
-      }
-
-      if (!retoEncontrado) {
-        await reply('⚠️ No tienes ningún reto de duelo pendiente en este chat.');
-        return true;
-      }
-
-      if (sub === 'rechazar') {
-        limpiarReto(retoEncontrado.id);
-        await sock.sendMessage(from, {
-          text: `🏳️ ${tagNum(autorNum)} rechazó el duelo de ${tagNum(retoEncontrado.retadorNum)}.`,
-          mentions: [autorJid, retoEncontrado.retadorJid]
-        });
-        return true;
-      }
-
-      // Aceptar: validar saldos de nuevo justo al momento de aceptar
-      const doc = getEconDoc();
-      const uRetador = asegurarUsuario(doc, retoEncontrado.retadorNum);
-      const uObjetivo = asegurarUsuario(doc, retoEncontrado.objetivoNum);
-
-      if (retoEncontrado.apuesta > 0) {
-        if (uRetador.wallet < retoEncontrado.apuesta) {
-          limpiarReto(retoEncontrado.id);
-          await reply(`❌ El reto se canceló porque ${tagNum(retoEncontrado.retadorNum)} ya no tiene $${retoEncontrado.apuesta.toLocaleString('es-PY')} en billetera.`);
-          return true;
-        }
-        if (uObjetivo.wallet < retoEncontrado.apuesta) {
-          await reply(`💸 Necesitas *$${retoEncontrado.apuesta.toLocaleString('es-PY')}* en tu billetera para aceptar esta apuesta.`);
-          return true;
-        }
-      }
-
-      if (duelosActivos.has(from)) {
-        await reply('⚠️ Ya hay un duelo activo en este chat. Espera a que termine.');
-        return true;
-      }
-
-      await iniciarCombate(sock, from, retoEncontrado);
-      return true;
-    }
-
-    // ── Acciones durante un duelo activo en este chat ──────────────────────
-    if (['atacar', 'golpear', 'cubrir', 'defender', 'curar', 'botiquin', 'rendirse'].includes(sub)) {
-      const duelo = duelosActivos.get(from);
-      if (!duelo) {
-        await reply('⚠️ No hay ningún duelo activo en este chat.');
-        return true;
-      }
-
-      const jugadorKey = duelo.p1.num === autorNum ? 'p1' : duelo.p2.num === autorNum ? 'p2' : null;
-      if (!jugadorKey) {
-        await reply('⚠️ No estás participando en este duelo.');
-        return true;
-      }
-
-      const rivalKey = jugadorKey === 'p1' ? 'p2' : 'p1';
-      const atacante = duelo[jugadorKey];
-      const defensor = duelo[rivalKey];
-
-      if (sub === 'rendirse') {
-        await finalizarDuelo(
-          sock,
-          from,
-          duelo,
-          rivalKey,
-          `${tagNum(atacante.num)} se rindió cobardemente.`
+      const saldoActual = Number(u.wallet || 0);
+      if (saldoActual < arma.precio) {
+        await reply(
+          `❌ No tienes suficiente dinero para *${arma.nombre}*.\n` +
+          `• *Precio:* $${arma.precio.toLocaleString('es-PY')} coins\n` +
+          `• *Tu saldo:* $${saldoActual.toLocaleString('es-PY')} coins`
         );
         return true;
       }
 
-      if (duelo.turno !== jugadorKey) {
-        await reply(`⏳ No es tu turno. Le toca a ${tagNum(defensor.num)}.`);
-        return true;
-      }
+      u.wallet = saldoActual - arma.precio;
+      u.coins = u.wallet;
+      u.saldo = u.wallet;
+      u.armas.push(arma.id);
+      u.armaEquipada = arma.id;
+      guardarDoc('economia', doc);
 
-      let relato = '';
-
-      if (sub === 'cubrir' || sub === 'defender') {
-        atacante.defendiendo = true;
-        relato = `🛡️ ${tagNum(atacante.num)} adopta postura defensiva y reducirá el próximo golpe recibido en un 55%.`;
-      } else if (sub === 'curar' || sub === 'botiquin') {
-        if (atacante.botiquines <= 0) {
-          await reply('🩹 No tienes botiquines. Usa `!duelo comprar botiquin` en la tienda antes del duelo o elige `atacar` / `cubrir`.');
-          return true;
-        }
-        if (atacante.hp >= atacante.maxHp) {
-          await reply('❤️ Ya tienes tu salud al máximo (100/100 HP).');
-          return true;
-        }
-        atacante.botiquines -= 1;
-        const curado = Math.min(atacante.maxHp - atacante.hp, 35);
-        atacante.hp += curado;
-        atacante.defendiendo = false;
-        relato = `🩹 ${tagNum(atacante.num)} usa un botiquín y recupera *+${curado} HP* (restan ${atacante.botiquines} botiquines).`;
-      } else {
-        // Atacar / golpear
-        atacante.defendiendo = false;
-        const probEsquiva = Math.min(0.25, (defensor.arma?.esquivaBonus || 0) + (defensor.defendiendo ? 0.12 : 0));
-        if (Math.random() < probEsquiva) {
-          defensor.defendiendo = false;
-          relato = `💨 ¡${tagNum(defensor.num)} esquivó el ataque de ${tagNum(atacante.num)} con ${atacante.arma.emoji} *${atacante.arma.nombre}*!`;
-        } else {
-          let dano = randInt(atacante.arma.danoMin, atacante.arma.danoMax);
-          const esCritico = Math.random() < atacante.arma.critChance;
-          if (esCritico) dano = Math.round(dano * 1.45);
-
-          if (defensor.chaleco) {
-            dano = Math.round(dano * (1 - ARMAS_TIENDA.chaleco.reduccion));
-          }
-          if (defensor.defendiendo) {
-            dano = Math.round(dano * 0.45);
-            defensor.defendiendo = false;
-          }
-
-          dano = Math.max(4, dano);
-          defensor.hp = Math.max(0, defensor.hp - dano);
-
-          relato =
-            `${esCritico ? '⚡ ¡GOLPE CRÍTICO! ' : ''}` +
-            `${tagNum(atacante.num)} ataca con ${atacante.arma.emoji} *${atacante.arma.nombre}* e inflige *-${dano} HP* a ${tagNum(defensor.num)}.`;
-        }
-      }
-
-      if (defensor.hp <= 0) {
-        await sock.sendMessage(from, {
-          text: `${relato}\n\n💀 *¡${tagNum(defensor.num)} ha quedado sin HP!*`,
-          mentions: [atacante.jid, defensor.jid]
-        });
-        await finalizarDuelo(sock, from, duelo, jugadorKey);
-        return true;
-      }
-
-      // Pasar turno
-      duelo.turno = rivalKey;
-      if (rivalKey === 'p1') duelo.ronda += 1;
-      programarTimeoutTurno(sock, from);
-
-      const siguiente = duelo[rivalKey];
-      await sock.sendMessage(from, {
-        text:
-          `${relato}\n\n` +
-          `📊 *Ronda ${duelo.ronda}*\n` +
-          `${tagNum(duelo.p1.num)}: ${barraHp(duelo.p1.hp, duelo.p1.maxHp)}\n` +
-          `${tagNum(duelo.p2.num)}: ${barraHp(duelo.p2.hp, duelo.p2.maxHp)}\n\n` +
-          `👉 Turno de ${tagNum(siguiente.num)}\n` +
-          `Usa: *!duelo atacar* | *!duelo cubrir* | *!duelo curar* | *!duelo rendirse*`,
-        mentions: [duelo.p1.jid, duelo.p2.jid]
-      });
-      return true;
-    }
-
-    // ── Crear reto: !duelo @usuario [apuesta] ──────────────────────────────
-    const objetivoJid = extraerObjetivoJid(msg, contenido, args);
-    const objetivoNum = normNum(objetivoJid || '');
-
-    if (!objetivoJid || !objetivoNum) {
       await reply(
-        `⚔️ *COMANDO !DUELO*\n\n` +
-        `• Retar (amistoso): \`!duelo @usuario\`\n` +
-        `• Retar con apuesta: \`!duelo @usuario 500\`\n` +
-        `• Aceptar / Rechazar: \`!duelo aceptar\` / \`!duelo rechazar\`\n` +
-        `• Turnos: \`!duelo atacar\` | \`!duelo cubrir\` | \`!duelo curar\` | \`!duelo rendirse\`\n` +
-        `• Tienda y equipo: \`!duelo tienda\` | \`!duelo comprar <id>\` | \`!duelo equipar <id>\` | \`!duelo equipo\``
+        `🎉 ¡Compraste y equipaste *${arma.emoji} ${arma.nombre}* por *$${arma.precio.toLocaleString('es-PY')} coins*!\n` +
+        `💳 *Saldo restante:* $${Number(u.wallet).toLocaleString('es-PY')} coins`
       );
       return true;
     }
 
-    if (objetivoNum === autorNum) {
-      await reply('❌ No puedes retarte a ti mismo.');
-      return true;
-    }
-
-    const ahora = Date.now();
-    const ultCd = cooldowns.get(autorNum) || 0;
-    if (ahora - ultCd < COOLDOWN_DUELO_MS) {
-      const segs = Math.ceil((COOLDOWN_DUELO_MS - (ahora - ultCd)) / 1000);
-      await reply(`⏳ Espera *${segs}s* antes de iniciar otro duelo.`);
-      return true;
-    }
-
-    if (duelosActivos.has(from)) {
-      await reply('⚠️ Ya hay un duelo en curso en este chat.');
-      return true;
-    }
-
-    if (usuarioEnDuelo(autorNum)) {
-      await reply('⚠️ Ya tienes un duelo o reto pendiente activo.');
-      return true;
-    }
-
-    if (usuarioEnDuelo(objetivoNum)) {
-      await reply(`⚠️ ${tagNum(objetivoNum)} ya está en un duelo o tiene un reto pendiente.`);
-      return true;
-    }
-
-    // Parsear apuesta opcional en args[1] o q
-    const posibleMonto = args[1] ?? '';
-    let apuesta = 0;
-    if (posibleMonto !== '') {
-      if (!/^\d+$/.test(posibleMonto)) {
-        await reply('❌ La apuesta debe ser un número entero positivo (ej. `!duelo @usuario 250`).');
+    // ── Equipar arma ──
+    if (cmd === 'equipar') {
+      const idArma = String(args[0] || '').toLowerCase().trim();
+      const arma = ARMAS[idArma];
+      if (!arma) {
+        await reply('❌ Especifica un arma válida. Ejemplo: *!equipar espada*');
         return true;
       }
-      apuesta = Number(posibleMonto);
-      if (apuesta < 0 || !Number.isSafeInteger(apuesta)) {
-        await reply('❌ Monto de apuesta inválido.');
+
+      const doc = getEconDoc();
+      const u = asegurarUsuario(doc, autorNum);
+      if (!u.armas.includes(arma.id)) {
+        await reply(`❌ No posees *${arma.nombre}*. Cómprala con *!comprararma ${arma.id}*.`);
         return true;
       }
+
+      u.armaEquipada = arma.id;
+      guardarDoc('economia', doc);
+      await reply(`⚔️ Equipaste *${arma.emoji} ${arma.nombre}*.`);
+      return true;
     }
 
-    const doc = getEconDoc();
-    const uRetador = asegurarUsuario(doc, autorNum);
-    const uObjetivo = asegurarUsuario(doc, objetivoNum);
+    // ── Ver equipo y estadísticas ──
+    if (cmd === 'equipo') {
+      const doc = getEconDoc();
+      const u = asegurarUsuario(doc, autorNum);
+      const arma = ARMAS[u.armaEquipada] || ARMAS.puno;
+      guardarDoc('economia', doc);
 
-    if (apuesta > 0) {
-      if (uRetador.wallet < apuesta) {
-        await reply(`💸 No tienes suficiente saldo en billetera para apostar *$${apuesta.toLocaleString('es-PY')}* (tienes $${uRetador.wallet.toLocaleString('es-PY')}).`);
-        return true;
-      }
-      if (uObjetivo.wallet < apuesta) {
-        await reply(`💸 ${tagNum(objetivoNum)} no tiene *$${apuesta.toLocaleString('es-PY')}* en su billetera para aceptar esa apuesta.`);
-        return true;
-      }
+      await reply(
+        `🛡️ *TU EQUIPO DE DUELO* 🛡️\n\n` +
+        `• *Arma equipada:* ${arma.emoji} ${arma.nombre} (${arma.danoMin}-${arma.danoMax} DMG)\n` +
+        `• *Armas:* ${u.armas.map((id) => ARMAS[id]?.nombre || id).join(', ')}\n` +
+        `• *Botiquines:* 🩹 Venda x${u.botiquines.venda} (+25 HP) | 🩺 Botiquín x${u.botiquines.botiquin} (+45 HP) | 🧪 Elixir x${u.botiquines.elixir} (+75 HP)\n` +
+        `• *Duelos ganados:* ${u.duelosGanados} | *Perdidos:* ${u.duelosPerdidos}\n` +
+        `• *Saldo:* $${Number(u.wallet).toLocaleString('es-PY')} coins`
+      );
+      return true;
     }
 
-    guardarDoc('economia', doc);
+    // ── Comprar botiquines (lee saldo fresco de economía al instante) ──
+    if (cmd === 'comprarbotiquin' || cmd === 'comprabotiquin') {
+      const tipoArg = String(args[0] || 'botiquin').toLowerCase().trim();
+      const cantidadArg = Math.max(1, Math.min(20, parseInt(args[1] || '1', 10) || 1));
 
-    const retoId = `${from}:${autorNum}:${objetivoNum}:${Date.now()}`;
-    const timer = setTimeout(async () => {
-      if (!retosPendientes.has(retoId)) return;
-      limpiarReto(retoId);
+      const item = BOTIQUINES[tipoArg] || {
+        id: 'botiquin',
+        nombre: 'Botiquín Médico',
+        emoji: '🩺',
+        precio: PRECIO_BOTIQUIN_DEFECTO,
+        cura: CURA_BOTIQUIN_DEFECTO
+      };
+
+      const costoTotal = item.precio * cantidadArg;
+      const doc = getEconDoc();
+      const u = asegurarUsuario(doc, autorNum);
+      const saldoActual = Number(u.wallet || 0);
+
+      if (saldoActual < costoTotal) {
+        await reply(
+          `❌ No tienes suficiente dinero para comprar *${cantidadArg}x ${item.nombre}*.\n` +
+          `• *Costo:* $${costoTotal.toLocaleString('es-PY')} coins\n` +
+          `• *Tu saldo actual:* $${saldoActual.toLocaleString('es-PY')} coins\n` +
+          `💡 _Tip: Usa *!trabajar* o *!daily* para ganar coins y vuelve a intentar._`
+        );
+        return true;
+      }
+
+      u.wallet = saldoActual - costoTotal;
+      u.coins = u.wallet;
+      u.saldo = u.wallet;
+      u.botiquines[item.id] = Number(u.botiquines[item.id] || 0) + cantidadArg;
+      guardarDoc('economia', doc);
+
+      // Si hay un duelo activo en este chat donde participa el usuario, sincronizar su contador de botiquines
+      const dueloActivo = duelosActivos.get(from);
+      if (dueloActivo) {
+        for (const key of ['p1', 'p2']) {
+          if (dueloActivo[key].num === autorNum) {
+            dueloActivo[key].botiquines = totalBotiquines(u);
+          }
+        }
+      }
+
+      await reply(
+        `✅ Compraste *${cantidadArg}x ${item.emoji} ${item.nombre}* (+${item.cura} HP c/u) por *$${costoTotal.toLocaleString('es-PY')} coins*.\n` +
+        `💳 *Saldo restante:* $${Number(u.wallet).toLocaleString('es-PY')} coins`
+      );
+      return true;
+    }
+
+    // ── Aceptar reto ──
+    if (cmd === 'aceptar') {
+      const reto = retosPendientes.get(from);
+      if (!reto) {
+        await reply('❌ No hay ningún reto de duelo pendiente en este chat.');
+        return true;
+      }
+      if (reto.p2Num !== autorNum) {
+        await reply(`❌ Este reto es para ${tagNum(reto.p2Num)}.`);
+        return true;
+      }
+      await iniciarDueloDesdeReto(sock, from, reto, reply);
+      return true;
+    }
+
+    // ── Rechazar reto ──
+    if (cmd === 'rechazar') {
+      const reto = retosPendientes.get(from);
+      if (!reto) {
+        await reply('❌ No hay ningún reto de duelo pendiente en este chat.');
+        return true;
+      }
+      if (reto.p2Num !== autorNum && reto.p1Num !== autorNum) {
+        await reply('❌ No participas en este reto.');
+        return true;
+      }
+      retosPendientes.delete(from);
+      if (reto.timer) clearTimeout(reto.timer);
+
       await sock.sendMessage(from, {
-        text: `⌛ El reto de duelo de ${tagNum(autorNum)} hacia ${tagNum(objetivoNum)} expiró.`,
-        mentions: [autorJid, objetivoJid]
-      }).catch(() => {});
-    }, DUELO_TIMEOUT_MS);
+        text: `🏳️ El reto entre ${tagNum(reto.p1Num)} y ${tagNum(reto.p2Num)} fue cancelado/rechazado.`,
+        mentions: [reto.p1Jid, reto.p2Jid]
+      });
+      return true;
+    }
 
-    retosPendientes.set(retoId, {
-      id: retoId,
-      chatJid: from,
-      retadorNum: autorNum,
-      retadorJid: autorJid,
-      objetivoNum,
-      objetivoJid,
-      apuesta,
-      timer
-    });
+    // ── Retar a alguien (!duelo [@usuario] [apuesta]) ──
+    if (cmd === 'duelo' || cmd === 'retar') {
+      if (duelosActivos.has(from)) {
+        await reply('⚔️ Ya hay un duelo activo en este chat. Termina el actual primero.');
+        return true;
+      }
+      if (retosPendientes.has(from)) {
+        await reply('⏳ Ya hay un reto pendiente en este chat. Usa *!aceptar* o *!rechazar*.');
+        return true;
+      }
 
-    const armaRetador = obtenerArma(uRetador);
-    await sock.sendMessage(from, {
-      text:
-        `⚔️ *¡RETO DE DUELO!* ⚔️\n\n` +
-        `${tagNum(autorNum)} (${armaRetador.emoji} *${armaRetador.nombre}*) ha retado a ${tagNum(objetivoNum)}\n` +
-        (apuesta > 0
-          ? `💰 *Apuesta:* $${apuesta.toLocaleString('es-PY')} c/u (Pozo: *$${(apuesta * 2).toLocaleString('es-PY')}*)\n`
-          : `🎮 *Modalidad:* Amistoso (sin apuesta)\n`) +
-        `\n${tagNum(objetivoNum)}, responde con *!duelo aceptar* o *!duelo rechazar* (tienes 2 minutos).`,
-      mentions: [autorJid, objetivoJid]
-    }, { quoted: msg });
+      const cd = cooldowns.get(autorNum) || 0;
+      const restanteCd = COOLDOWN_DUELO_MS - (Date.now() - cd);
+      if (restanteCd > 0) {
+        await reply(`⏱️ Espera *${Math.ceil(restanteCd / 1000)}s* antes de volver a batirte en duelo.`);
+        return true;
+      }
 
-    return true;
+      const objetivoJid = resolverObjetivo(msg, contenido, args, esPrivado, from);
+      const objetivoNum = normNum(objetivoJid);
+
+      if (!objetivoNum) {
+        await reply('⚔️ Menciona a un rival o indica su número: *!duelo @usuario [apuesta]*');
+        return true;
+      }
+
+      // Evitar falso positivo en privado comparando contra el número del bot
+      const botNum = normNum(sock.user?.id || '');
+      if (objetivoNum === autorNum || (esPrivado && objetivoNum === botNum && !msg.key.fromMe)) {
+        await reply('❌ No puedes pelear contra ti mismo.');
+        return true;
+      }
+
+      // Extraer apuesta si viene un número al final o como argumento
+      let apuesta = 0;
+      for (const a of args) {
+        const limpio = String(a || '').replace(/[^0-9]/g, '');
+        if (!limpio) continue;
+        // Ignorar si es el número de teléfono del objetivo
+        if (limpio === objetivoNum) continue;
+        const n = parseInt(limpio, 10);
+        if (!Number.isNaN(n) && n > 0) {
+          apuesta = n;
+          break;
+        }
+      }
+
+      const doc = getEconDoc();
+      const u1 = asegurarUsuario(doc, autorNum);
+      const u2 = asegurarUsuario(doc, objetivoNum);
+      guardarDoc('economia', doc);
+
+      if (apuesta > 0) {
+        if (Number(u1.wallet) < apuesta) {
+          await reply(`❌ No tienes suficientes coins para apostar *$${apuesta.toLocaleString('es-PY')}* (saldo: $${Number(u1.wallet).toLocaleString('es-PY')}).`);
+          return true;
+        }
+        if (Number(u2.wallet) < apuesta) {
+          await reply(`❌ ${tagNum(objetivoNum)} no tiene *$${apuesta.toLocaleString('es-PY')} coins* para aceptar esa apuesta.`);
+          return true;
+        }
+      }
+
+      const reto = {
+        p1Num: autorNum,
+        p1Jid: autorJid,
+        p2Num: objetivoNum,
+        p2Jid: toJid(objetivoNum),
+        apuesta,
+        timer: setTimeout(() => {
+          if (retosPendientes.has(from)) {
+            retosPendientes.delete(from);
+            sock.sendMessage(from, { text: '⌛ El reto de duelo expiró por falta de respuesta.' }).catch(() => {});
+          }
+        }, TIEMPO_RETO_MS)
+      };
+
+      retosPendientes.set(from, reto);
+
+      await sock.sendMessage(from, {
+        text:
+          `⚔️ *¡DESAFÍO DE DUELO!* ⚔️\n\n` +
+          `${tagNum(autorNum)} ha retado a ${tagNum(objetivoNum)}!\n` +
+          (apuesta > 0
+            ? `💰 *Apuesta:* $${apuesta.toLocaleString('es-PY')} coins\n`
+            : `🎮 *Duelo amistoso*\n`) +
+          `🎁 *Premio al ganador:* +$${RECOMPENSA_VICTORIA} coins\n\n` +
+          `Escribe *!aceptar* para pelear o *!rechazar* para declinar (60s).`,
+        mentions: [autorJid, toJid(objetivoNum)]
+      });
+      return true;
+    }
+
+    // ── Acciones dentro de un duelo activo ──
+    const dueloActivo = duelosActivos.get(from);
+    if (!dueloActivo) {
+      if (['atacar', 'pegar', 'golpear', 'curar', 'botiquin', 'esquivar', 'rendirse', 'estadoduelo'].includes(cmd)) {
+        await reply('ℹ️ No hay ningún duelo activo en este chat.');
+        return true;
+      }
+      return false;
+    }
+
+    if (cmd === 'estadoduelo') {
+      await sock.sendMessage(from, {
+        text: formatearEstadoDuelo(dueloActivo),
+        mentions: [dueloActivo.p1.jid, dueloActivo.p2.jid]
+      });
+      return true;
+    }
+
+    const jugadorKey = dueloActivo.p1.num === autorNum ? 'p1' : (dueloActivo.p2.num === autorNum ? 'p2' : null);
+    if (!jugadorKey) {
+      await reply('❌ No eres participante de este duelo.');
+      return true;
+    }
+
+    const rivalKey = jugadorKey === 'p1' ? 'p2' : 'p1';
+    const jugador = dueloActivo[jugadorKey];
+    const rival = dueloActivo[rivalKey];
+
+    if (cmd === 'rendirse') {
+      await finalizarDuelo(sock, from, dueloActivo, rivalKey, `${tagNum(jugador.num)} se rindió del combate.`);
+      return true;
+    }
+
+    if (dueloActivo.turno !== jugadorKey) {
+      await reply(`⏳ No es tu turno. Le toca a ${tagNum(dueloActivo[dueloActivo.turno].num)}.`);
+      return true;
+    }
+
+    // ── Atacar ──
+    if (cmd === 'atacar' || cmd === 'pegar' || cmd === 'golpear') {
+      const base = jugador.arma.danoMin + Math.floor(Math.random() * (jugador.arma.danoMax - jugador.arma.danoMin + 1));
+      const esCritico = Math.random() < jugador.arma.criticoProb;
+      let dano = esCritico ? Math.round(base * jugador.arma.criticoMult) : base;
+
+      let textoRival = '';
+      if (rival.esquivando) {
+        const falloEsquiva = Math.random() < 0.55;
+        rival.esquivando = false;
+        if (falloEsquiva) {
+          dano = 0;
+          textoRival = `💨 ¡${tagNum(rival.num)} esquivó el ataque por completo!`;
+        } else {
+          dano = Math.max(1, Math.round(dano * 0.4));
+          textoRival = `🛡️ ${tagNum(rival.num)} intentó esquivar y redujo el golpe.`;
+        }
+      }
+
+      rival.hp = Math.max(0, rival.hp - dano);
+
+      if (rival.hp <= 0) {
+        await sock.sendMessage(from, {
+          text:
+            `${jugador.arma.emoji} ${tagNum(jugador.num)} atacó con *${jugador.arma.nombre}*` +
+            `${esCritico ? ' 💥 *¡CRÍTICO!* ' : ' '}infligiendo *${dano} DMG* a ${tagNum(rival.num)}!`,
+          mentions: [jugador.jid, rival.jid]
+        });
+        await finalizarDuelo(sock, from, dueloActivo, jugadorKey);
+        return true;
+      }
+
+      dueloActivo.turno = rivalKey;
+      programarTimeoutTurno(sock, from, dueloActivo);
+
+      await sock.sendMessage(from, {
+        text:
+          `${jugador.arma.emoji} ${tagNum(jugador.num)} usó *${jugador.arma.nombre}*` +
+          `${esCritico ? ' 💥 *¡GOLPE CRÍTICO!* ' : ' '}y causó *${dano} DMG* a ${tagNum(rival.num)}.\n` +
+          (textoRival ? `${textoRival}\n` : '') +
+          `\n${formatearEstadoDuelo(dueloActivo)}`,
+        mentions: [jugador.jid, rival.jid]
+      });
+      return true;
+    }
+
+    // ── Curar / Usar botiquín ──
+    if (cmd === 'curar' || cmd === 'botiquin') {
+      const doc = getEconDoc();
+      const u = asegurarUsuario(doc, autorNum);
+
+      // Buscar qué botiquín tiene disponible
+      let curado = 0;
+      let usadoNombre = '';
+      if (Number(u.botiquines.elixir || 0) > 0) {
+        u.botiquines.elixir -= 1;
+        curado = BOTIQUINES.elixir.cura;
+        usadoNombre = `${BOTIQUINES.elixir.emoji} ${BOTIQUINES.elixir.nombre}`;
+      } else if (Number(u.botiquines.botiquin || 0) > 0) {
+        u.botiquines.botiquin -= 1;
+        curado = BOTIQUINES.botiquin.cura;
+        usadoNombre = `${BOTIQUINES.botiquin.emoji} ${BOTIQUINES.botiquin.nombre}`;
+      } else if (Number(u.botiquines.venda || 0) > 0) {
+        u.botiquines.venda -= 1;
+        curado = BOTIQUINES.venda.cura;
+        usadoNombre = `${BOTIQUINES.venda.emoji} ${BOTIQUINES.venda.nombre}`;
+      }
+
+      if (!curado) {
+        await reply(
+          `❌ No tienes botiquines en tu inventario.\n` +
+          `💳 *Tu saldo actual:* $${Number(u.wallet).toLocaleString('es-PY')} coins\n` +
+          `Cómpralos con *!comprarbotiquin* (o *!comprarbotiquin venda*).`
+        );
+        return true;
+      }
+
+      guardarDoc('economia', doc);
+
+      const hpAntes = jugador.hp;
+      jugador.hp = Math.min(jugador.maxHp, jugador.hp + curado);
+      jugador.botiquines = totalBotiquines(u);
+      const recuperadoReal = jugador.hp - hpAntes;
+
+      dueloActivo.turno = rivalKey;
+      programarTimeoutTurno(sock, from, dueloActivo);
+
+      await sock.sendMessage(from, {
+        text:
+          `🩺 ${tagNum(jugador.num)} usó *${usadoNombre}* y recuperó *+${recuperadoReal} HP*.\n\n` +
+          `${formatearEstadoDuelo(dueloActivo)}`,
+        mentions: [jugador.jid, rival.jid]
+      });
+      return true;
+    }
+
+    // ── Esquivar ──
+    if (cmd === 'esquivar') {
+      jugador.esquivando = true;
+      dueloActivo.turno = rivalKey;
+      programarTimeoutTurno(sock, from, dueloActivo);
+
+      await sock.sendMessage(from, {
+        text:
+          `💨 ${tagNum(jugador.num)} se preparó para *ESQUIVAR* el próximo ataque.\n\n` +
+          `${formatearEstadoDuelo(dueloActivo)}`,
+        mentions: [jugador.jid, rival.jid]
+      });
+      return true;
+    }
+
+    return false;
   }
 
-  return { manejarComando };
+  return {
+    manejarComando,
+    finalizarDuelo,
+    ARMAS,
+    BOTIQUINES,
+    RECOMPENSA_VICTORIA
+  };
 }
 
 module.exports = crearSistemaDuelo;
