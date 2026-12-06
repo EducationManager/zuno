@@ -3,7 +3,7 @@
 /**
  * Sistema de Duelos con:
  * - Interfaz de barras azules (🟦 / ⬜)
- * - Menciones reales (@usuario) y JIDs correctos en retos, turnos, ataques, curas y resultados
+ * - Menciones reales (@usuario) y JIDs/LIDs correctos en retos, turnos, ataques, curas y resultados
  * - Lectura/escritura fresca de economía (si ganas dinero con !trabajar en medio del duelo y compras botiquines, toma el saldo real)
  * - +300 coins de recompensa base para el ganador
  */
@@ -104,17 +104,51 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
   const duelosActivos = new Map();
   const cooldowns = new Map();
 
+  const esJidValido = (jid = '') => /@(s\.whatsapp\.net|lid|g\.us)$/i.test(String(jid || ''));
+
+  const limpiarJid = (jid = '') => {
+    const s = String(jid || '').trim();
+    if (!s) return '';
+    const [user, server] = s.split('@');
+    const userLimpio = String(user || '').split(':')[0];
+    return server ? `${userLimpio}@${server}` : userLimpio;
+  };
+
   const normNum = (jidOrNum = '') => {
+    const raw = String(jidOrNum || '').trim();
+    if (!raw) return '';
+
     if (typeof numDe === 'function') {
-      const n = numDe(jidOrNum);
-      if (n) return String(n);
+      const resuelto = numDe(raw);
+      if (resuelto) {
+        const digits = String(resuelto).split('@')[0].split(':')[0].replace(/\D/g, '');
+        if (digits) return digits;
+      }
     }
-    return String(jidOrNum || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+
+    return raw.split('@')[0].split(':')[0].replace(/\D/g, '');
   };
 
   const tagNum = (num = '') => `@${String(num || '').replace(/\D/g, '')}`;
 
-  const toJid = (num = '') => `${String(num || '').replace(/\D/g, '')}@s.whatsapp.net`;
+  const toJid = (numOrJid = '') => {
+    const s = String(numOrJid || '').trim();
+    if (esJidValido(s)) return limpiarJid(s);
+    const digits = s.replace(/\D/g, '');
+    return digits ? `${digits}@s.whatsapp.net` : '';
+  };
+
+  const mismoJugador = (jugador, candidatoNum, candidatoJid) => {
+    const numA = normNum(jugador?.num || jugador?.jid);
+    const numB = normNum(candidatoNum || candidatoJid);
+    if (numA && numB && numA === numB) return true;
+
+    const jidA = limpiarJid(jugador?.jid);
+    const jidB = limpiarJid(candidatoJid);
+    if (jidA && jidB && jidA === jidB) return true;
+
+    return false;
+  };
 
   function barraAzul(hp, maxHp = 100, bloques = 10) {
     const seguroMax = Math.max(1, Number(maxHp || 100));
@@ -270,7 +304,7 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
 
     await sock.sendMessage(chatJid, {
       text,
-      mentions: [ganador.jid, perdedor.jid]
+      mentions: [ganador.jid, perdedor.jid].filter(Boolean)
     });
   }
 
@@ -355,7 +389,7 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
           ? `\n💰 *Pozo en juego:* $${apuesta.toLocaleString('es-PY')} coins\n`
           : `\n🎁 *Premio al ganador:* +$${RECOMPENSA_VICTORIA} coins\n`) +
         `\n${formatearEstadoDuelo(nuevoDuelo)}`,
-      mentions: [nuevoDuelo.p1.jid, nuevoDuelo.p2.jid]
+      mentions: [nuevoDuelo.p1.jid, nuevoDuelo.p2.jid].filter(Boolean)
     });
   }
 
@@ -365,21 +399,21 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
       Object.values(contenido || {}).find((v) => v && typeof v === 'object' && v.contextInfo)?.contextInfo;
 
     if (Array.isArray(ctx?.mentionedJid) && ctx.mentionedJid.length > 0) {
-      return ctx.mentionedJid[0];
+      return limpiarJid(ctx.mentionedJid[0]);
     }
     if (ctx?.participant) {
-      return ctx.participant;
+      return limpiarJid(ctx.participant);
     }
 
     for (const a of args || []) {
       const digits = String(a || '').replace(/\D/g, '');
       if (digits.length >= 7 && digits.length <= 15) {
-        return toJid(digits);
+        return `${digits}@s.whatsapp.net`;
       }
     }
 
     if (esPrivado) {
-      return from;
+      return limpiarJid(from);
     }
 
     return null;
@@ -402,9 +436,11 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
       ? `${String(sock.user.id).split(':')[0].split('@')[0]}@s.whatsapp.net`
       : '';
 
-    const autorJid = msg.key.fromMe
-      ? (botJidLimpio || msg.key.participant || from)
-      : (esPrivado ? from : (msg.key.participant || msg.key.participantAlt || from));
+    const autorJid = limpiarJid(
+      msg.key.fromMe
+        ? (botJidLimpio || msg.key.participant || from)
+        : (esPrivado ? from : (msg.key.participant || msg.key.participantAlt || from))
+    );
 
     const autorNum = normNum(msg.key.participantAlt || autorJid);
 
@@ -547,7 +583,7 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
       const dueloActivo = duelosActivos.get(from);
       if (dueloActivo) {
         for (const key of ['p1', 'p2']) {
-          if (dueloActivo[key].num === autorNum) {
+          if (mismoJugador(dueloActivo[key], autorNum, autorJid)) {
             dueloActivo[key].botiquines = totalBotiquines(u);
           }
         }
@@ -566,13 +602,24 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
         await reply('❌ No hay ningún reto de duelo pendiente en este chat.');
         return true;
       }
-      if (reto.p2Num !== autorNum) {
+
+      const esElRetado = mismoJugador(
+        { num: reto.p2Num, jid: reto.p2Jid },
+        autorNum,
+        autorJid
+      );
+
+      if (!esElRetado) {
         await sock.sendMessage(from, {
           text: `❌ Este reto es para ${tagNum(reto.p2Num)}.`,
-          mentions: [reto.p2Jid]
+          mentions: [reto.p2Jid].filter(Boolean)
         });
         return true;
       }
+
+      if (autorJid) reto.p2Jid = autorJid;
+      if (autorNum) reto.p2Num = autorNum;
+
       await iniciarDueloDesdeReto(sock, from, reto, reply);
       return true;
     }
@@ -583,16 +630,22 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
         await reply('❌ No hay ningún reto de duelo pendiente en este chat.');
         return true;
       }
-      if (reto.p2Num !== autorNum && reto.p1Num !== autorNum) {
+
+      const participa =
+        mismoJugador({ num: reto.p2Num, jid: reto.p2Jid }, autorNum, autorJid) ||
+        mismoJugador({ num: reto.p1Num, jid: reto.p1Jid }, autorNum, autorJid);
+
+      if (!participa) {
         await reply('❌ No participas en este reto.');
         return true;
       }
+
       retosPendientes.delete(from);
       if (reto.timer) clearTimeout(reto.timer);
 
       await sock.sendMessage(from, {
         text: `🏳️ El reto entre ${tagNum(reto.p1Num)} y ${tagNum(reto.p2Num)} fue cancelado/rechazado.`,
-        mentions: [reto.p1Jid, reto.p2Jid]
+        mentions: [reto.p1Jid, reto.p2Jid].filter(Boolean)
       });
       return true;
     }
@@ -617,13 +670,18 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
       const objetivoJid = resolverObjetivo(msg, contenido, args, esPrivado, from);
       const objetivoNum = normNum(objetivoJid);
 
-      if (!objetivoNum) {
+      if (!objetivoNum && !objetivoJid) {
         await reply('⚔️ Menciona a un rival o indica su número: *!duelo @usuario [apuesta]*');
         return true;
       }
 
       const botNum = normNum(sock.user?.id || '');
-      if (objetivoNum === autorNum || (esPrivado && objetivoNum === botNum && !msg.key.fromMe)) {
+      const esAutoReto =
+        (objetivoNum && autorNum && objetivoNum === autorNum) ||
+        (objetivoJid && autorJid && limpiarJid(objetivoJid) === limpiarJid(autorJid)) ||
+        (esPrivado && objetivoNum === botNum && !msg.key.fromMe);
+
+      if (esAutoReto) {
         await reply('❌ No puedes pelear contra ti mismo.');
         return true;
       }
@@ -645,7 +703,7 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
       const u2 = asegurarUsuario(doc, objetivoNum);
       guardarDoc('economia', doc);
 
-      const objetivoRealJid = toJid(objetivoNum);
+      const objetivoRealJid = limpiarJid(objetivoJid) || toJid(objetivoNum);
 
       if (apuesta > 0) {
         if (Number(u1.wallet) < apuesta) {
@@ -655,7 +713,7 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
         if (Number(u2.wallet) < apuesta) {
           await sock.sendMessage(from, {
             text: `❌ ${tagNum(objetivoNum)} no tiene *$${apuesta.toLocaleString('es-PY')} coins* para aceptar esa apuesta.`,
-            mentions: [objetivoRealJid]
+            mentions: [objetivoRealJid].filter(Boolean)
           });
           return true;
         }
@@ -680,13 +738,13 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
       await sock.sendMessage(from, {
         text:
           `⚔️ *¡DESAFÍO DE DUELO!* ⚔️\n\n` +
-          `${tagNum(autorNum)} ha retado a ${objetivoNum}!\n` +
+          `${tagNum(autorNum)} ha retado a ${tagNum(objetivoNum)}!\n` +
           (apuesta > 0
-            ? `💰 *Apuesta:* $${apuesta.toLocaleString('es-PY')} coins\n`
+            ? `💰 *Apuesta:* ${apuesta.toLocaleString('es-PY')} coins\n`
             : `🎮 *Duelo amistoso*\n`) +
           `🎁 *Premio al ganador:* +$${RECOMPENSA_VICTORIA} coins\n\n` +
           `Escribe *!aceptar* para pelear o *!rechazar* para declinar (60s).`,
-        mentions: [autorJid, objetivoRealJid]
+        mentions: [autorJid, objetivoRealJid].filter(Boolean)
       });
       return true;
     }
@@ -703,12 +761,15 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
     if (cmd === 'estadoduelo') {
       await sock.sendMessage(from, {
         text: formatearEstadoDuelo(dueloActivo),
-        mentions: [dueloActivo.p1.jid, dueloActivo.p2.jid]
+        mentions: [dueloActivo.p1.jid, dueloActivo.p2.jid].filter(Boolean)
       });
       return true;
     }
 
-    const jugadorKey = dueloActivo.p1.num === autorNum ? 'p1' : (dueloActivo.p2.num === autorNum ? 'p2' : null);
+    const jugadorKey = mismoJugador(dueloActivo.p1, autorNum, autorJid)
+      ? 'p1'
+      : (mismoJugador(dueloActivo.p2, autorNum, autorJid) ? 'p2' : null);
+
     if (!jugadorKey) {
       await reply('❌ No eres participante de este duelo.');
       return true;
@@ -726,7 +787,7 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
     if (dueloActivo.turno !== jugadorKey) {
       await sock.sendMessage(from, {
         text: `⏳ No es tu turno. Le toca a ${tagNum(dueloActivo[dueloActivo.turno].num)}.`,
-        mentions: [dueloActivo[dueloActivo.turno].jid]
+        mentions: [dueloActivo[dueloActivo.turno].jid].filter(Boolean)
       });
       return true;
     }
@@ -756,7 +817,7 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
           text:
             `${jugador.arma.emoji} ${tagNum(jugador.num)} atacó con *${jugador.arma.nombre}*` +
             `${esCritico ? ' 💥 *¡CRÍTICO!* ' : ' '}infligiendo *${dano} DMG* a ${tagNum(rival.num)}!`,
-          mentions: [jugador.jid, rival.jid]
+          mentions: [jugador.jid, rival.jid].filter(Boolean)
         });
         await finalizarDuelo(sock, from, dueloActivo, jugadorKey);
         return true;
@@ -771,7 +832,7 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
           `${esCritico ? ' 💥 *¡GOLPE CRÍTICO!* ' : ' '}y causó *${dano} DMG* a ${tagNum(rival.num)}.\n` +
           (textoRival ? `${textoRival}\n` : '') +
           `\n${formatearEstadoDuelo(dueloActivo)}`,
-        mentions: [jugador.jid, rival.jid]
+        mentions: [jugador.jid, rival.jid].filter(Boolean)
       });
       return true;
     }
@@ -819,7 +880,7 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
         text:
           `🩺 ${tagNum(jugador.num)} usó *${usadoNombre}* y recuperó *+${recuperadoReal} HP*.\n\n` +
           `${formatearEstadoDuelo(dueloActivo)}`,
-        mentions: [jugador.jid, rival.jid]
+        mentions: [jugador.jid, rival.jid].filter(Boolean)
       });
       return true;
     }
@@ -833,7 +894,7 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
         text:
           `💨 ${tagNum(jugador.num)} se preparó para *ESQUIVAR* el próximo ataque.\n\n` +
           `${formatearEstadoDuelo(dueloActivo)}`,
-        mentions: [jugador.jid, rival.jid]
+        mentions: [jugador.jid, rival.jid].filter(Boolean)
       });
       return true;
     }
