@@ -2338,25 +2338,259 @@ if (command === 'setmenu' || command === 'resetmenu') {
             ]) +
             seccion('📈  𝗖𝗢𝗠𝗔𝗡𝗗𝗢𝗦 𝗘𝗫𝗧𝗥𝗔 (56–75 · FINANZAS Y DATOS)', [
               `*${p}dolar* / *${p}cripto* [moneda] / *${p}convertir* <monto> <DE> <A>`,
-              `*${p}letra* <Artista - Canción> / *${p}spotify* <canción>`,
-              `*${p}pelicula* / *${p}serie* / *${p}anime* / *${p}manga* <nombre>`,
-              `*${p}juego* / *${p}steam* <juego>`,
-              `*${p}feriados* [PAÍS] / *${p}sismos* / *${p}nasa*`,
-              `*${p}receta* <plato> / *${p}libro* <título> / *${p}pais* <país>`,
-              `*${p}qr-leer* / *${p}github-user* <user> / *${p}npm* <paquete>`
+           } else if (command === 'menu') {
+          const nombre = msg.pushName || 'Sin Nombre';
+          const ler = leerDoc('listc', { list: '' });
+          const linea = '▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬';
+          const seccion = (titulo, cmds) =>
+            `${linea}\n${titulo}\n${linea}\n\n` + cmds.map((c) => `  ◈ ${c}`).join('\n') + '\n\n';
+
+          const encabezado =
+            `┏━━━━━━━━━━━━━━━━━━━┓\n` +
+            `      ${esSub ? (subbot_name || bot_name) : bot_name}\n` +
+            `                        🟢\n` +
+            `┗━━━━━━━━━━━━━━━━━━━┛\n\n` +
+            `> ¡Hola! ${nombre} \n> ${ler['list'] || '100+'} comandos.\n\n` +
+
+            seccion('🎮  𝗝𝗨𝗘𝗚𝗢𝗦', [
+              '*!mi-saiyajin*',
+              '*!dado*',
+              '*!moneda* / *!coin*',
+              '*!ruleta*',
+              '*!brainfuck* <texto>',
+              '*!dog* (foto de un perro)',
+              '*!randomgame*',
+              '*!joke-es* / *!joke-en*',
+              '*!one-piece*',
+              '*!oraculo* <pregunta>',
+              '*!impostor* <1|2>',
+              '*!que-hacer*',
+              '*!elegir* <op1 | op2 | op3>',
+              '*!duelo* <@usuario> [apuesta] / *!comprarbotiquin* / *!armas* / *!equipar* / *!equipo*'
+            ]) +
+            seccion('⚔️  𝗔𝗖𝗖𝗜𝗢𝗡𝗘𝗦', [
+              '*!insultar* <@usuario>',
+              '*!bofetada* <@usuario>',
+              '*!escaparse* <@usuario>',
+              '*!puñetazo* <@usuario>',
+              '*!abrazar* <@usuario>',
+              '*!acurrucar* <@usuario>',
+              '*!besar* <@usuario>',
+              '*!beso* <@usuario>',
+              '*!acariciar* <@usuario>',
+              '*!patada* <@usuario>',
+              '*!morder* <@usuario>',
+              '*!cosquillas* <@usuario>',
+              '*!picar* <@usuario>',
+              '*!llorar*',
+              '*!bailar* <@usuario>',
+              '*!saludar* <@usuario>',
+              '*!guiñar* <@usuario>',
+              '*!sonrojar* <@usuario>',
+              '*!reirse*',
+              '*!dormir*',
+              '*!chocar* <@usuario>',
+              '*!saludo* <@usuario>',
+              '*!mano* <@usuario>',
+              '*!alimentar* <@usuario>',
+              '*!disparar* <@usuario>',
+              '*!lanzar* <@usuario>',
+              '*!mirar* <@usuario>',
+              '*!pensar* <@usuario>',
+              '*!like* <@usuario>',
+              '*!enojarse* <@usuario>',
+              '*!burlarse* <@usuario>',
+              '*!aburrirse* <@usuario>',
+              '*!bostezar* <@usuario>',
+              '*!sonreir* <@usuario>',
+              '*!puchero* <@usuario>',
+              '*!facepalm* <@usuario>',
+              '*!correr*',
+              '*!tonto* <@usuario>',
+              '*!probably* <@usuario>'
+            ]) +
+            seccion('🤖  𝗜𝗔', [
+              '*!asistente* <pregunta>',
+              '*!image* / *!imagen* <descripción> (generar imagen)'
+            ]) +
+            seccion('💰  𝗘𝗖𝗢𝗡𝗢𝗠𝗜́𝗔 𝗬 𝗘𝗫𝗧𝗥𝗔𝗦', [
+              '*!balance* / *!daily* / *!trabajar* / *!crimen*',
+              '*!apostar* <n|all> / *!slots* <n|all>',
+              '*!depositar* / *!retirar* <n|all>',
+              '*!transferir* <@usuario> <n>',
+              '*!robar* <@usuario>',
+              '*!tienda* / *!comprar* / *!vender* / *!inventario* / *!usar*',
+              '*!top* / *!perfil*',
+              '*!ahorcado* [letra o palabra] / *!rendirse*',
+              '*!antilink* on | kick | off (admins)',
+              '*!noticias* [tema]',
+              '*!tts* [idioma] <texto>',
+              '*!recordar* <10m | 1h30m> <texto>',
+              '*!recordatorios* / *!borrarrecordatorio* <número>'
+            ]) +
+            seccion('⬇️  𝗗𝗘𝗦𝗖𝗔𝗥𝗚𝗔𝗦', [
+              '*!tiktok* <link>',
+              '*!tiktok-audio* <link>',
+              '*!youtube* <url>',
+              '*!music* <canción o url>',
+              '*!mp3* (video a audio, responde a un video)'
+            ]) +
+            seccion('🖼️  𝗦𝗧𝗜𝗖𝗞𝗘𝗥𝗦 𝗬 𝗠𝗘𝗗𝗜𝗢', [
+              '*!s* (imagen/video a sticker)',
+              '*!toimg* [jpg] (sticker a imagen)',
+              '*!tovid* (sticker animado a MP4)',
+              '*!stickeraudio* (sticker con sonido)',
+              '*!getaudio* / *!extraeraudio* (saca el audio de un sticker)',
+              '*!nosound* / *!sinaudio* (quita el audio a un sticker)',
+              '*!qr-generate* <texto>'
+            ]) +
+            seccion('🔍  𝗕𝗨́𝗦𝗤𝗨𝗘𝗗𝗔𝗦', [
+              '*!gsearch* <búsqueda en Google>',
+              '*!google* / *!buscar* <búsqueda>',
+              '*!wikipedia* / *!wiki* <tema>',
+              '*!traducir* / *!tr* <idioma> <texto> (o responde a un mensaje)',
+              '*!clima* <ciudad>',
+              '*!github-buscar* <repositorio>'
+            ]) +
+            seccion('✍️  𝗧𝗘𝗫𝗧𝗢', [
+              '*!mayus* <texto>',
+              '*!minus* <texto>',
+              '*!capitalizar* <texto>',
+              '*!reversa* <texto>',
+              '*!contar* <texto>',
+              '*!limpiartxt* <texto>',
+              '*!slug* <título>',
+              '*!morse* <texto>',
+              '*!say* <mensaje>'
+            ]) +
+            seccion('🔐  𝗖𝗢𝗗𝗜𝗙𝗜𝗖𝗔𝗖𝗜𝗢́𝗡', [
+              '*!base64* / *!debase64* <texto>',
+              '*!binario* / *!debinario* <texto>',
+              '*!hex* / *!dehex* <texto>',
+              '*!urlenc* / *!urldec* <texto>'
+            ]) +
+            seccion('🧮  𝗖𝗔𝗟𝗖𝗨𝗟𝗔𝗗𝗢𝗥𝗔𝗦 𝗬 𝗖𝗢𝗡𝗩𝗘𝗥𝗦𝗢𝗥𝗘𝗦', [
+              '*!calc* <cálculo> (ej: (1500 * 0.18) + 25)',
+              '*!porcentaje* / *!pct* <porcentaje> <número>',
+              '*!descuento* <precio> <% de descuento>',
+              '*!propina* <cuenta> [%] [personas]',
+              '*!imc* <kg> <metros>',
+              '*!cf* <°C> / *!fc* <°F>',
+              '*!kmmi* <km> / *!mikm* <millas>',
+              '*!kgpd* <kg> / *!pdkg* <libras>',
+              '*!edad* <año de nacimiento>',
+              '*!diasvividos* <YYYY-MM-DD>',
+              '*!randomnum* <min> <max>'
+            ]) +
+            seccion('🧰  𝗨𝗧𝗜𝗟𝗜𝗗𝗔𝗗𝗘𝗦', [
+              '*!fecha*',
+              '*!hora* [zona] (ej: America/Asuncion)',
+              '*!timestamp*',
+              '*!detime* <unix_timestamp>',
+              '*!color* <#hex>',
+              '*!pass* / *!clave* [largo] (generar contraseña)',
+              '*!uuid*'
+            ]) +
+            seccion('🌐  𝗥𝗘𝗗', [
+              '*!ipinfo* <ip>',
+              '*!whois* <dominio.com>',
+              '*!dns* <dominio.com> [A|AAAA|MX|TXT|NS]',
+              '*!http* <https://url>',
+              '*!acortar* <https://url>'
+            ]) +
+            seccion('🤝  𝗧𝗥𝗔𝗧𝗢𝗦', [
+              '*!trato* <@usuario> <detalle>',
+              '*!tratos* (ver la lista)',
+              '*!pagado* / *!borrartrato* <número>'
+            ]) +
+            seccion('🤖  𝗦𝗨𝗕𝗕𝗢𝗧𝗦', [
+              '*!subbot* <número con código de país>',
+              '*!subbots* (lista, solo dueño)',
+              '*!delsubbot* <número>'
+            ]) +
+            seccion('ℹ️  𝗜𝗡𝗙𝗢', [
+              '*!ping*',
+              '*!stats*',
+              '*!yo*',
+              '*!jid* (responde a alguien)',
+              '*!chatinfo*',
+              '*!admins*',
+              '*!reaccionar* <emoji> (responde a un mensaje)',
+              '*!borrar* (responde a un mensaje del bot)',
+              '*!menu* / *!help*'
+            ]) +
+            seccion('👑  𝗔𝗗𝗠𝗜𝗡𝗜𝗦𝗧𝗥𝗔𝗗𝗢𝗥𝗘𝗦 𝗗𝗘𝗟 𝗚𝗥𝗨𝗣𝗢', [
+              '*!kick* / *!ban* <@usuario>',
+              '*!add* <código país + número>',
+              '*!setadmin* / *!promote* <@usuario>',
+              '*!deladmin* / *!demote* <@usuario>',
+              '*!grupo* <abrir|cerrar|editar|bloquear>',
+              '*!setname* <nuevo nombre>',
+              '*!setdesc* <nueva descripción>',
+              '*!link* / *!resetlink*',
+              '*!hidetag* <mensaje>',
+              '*!infogrupo*',
+              '*!del* (responde al mensaje a borrar)'
+            ]) +
+            seccion('🔒  𝗗𝗨𝗘Ñ𝗢 𝗗𝗘𝗟 𝗕𝗢𝗧', [
+              '*!todos* (menciona a todos)',
+              '*!activarbot* / *!desactivarbot* (solo este bot)',
+              '*!activar-bienvenida* / *!desactivar-bienvenida*',
+              '*!globaloff* / *!globalon* (todos los bots, solo dueño principal)',
+              '*!cname* <nombre>'
+            ]) +
+            seccion('⚡  𝗖𝗢𝗠𝗔𝗡𝗗𝗢𝗦 𝗘𝗫𝗧𝗥𝗔 (1–20 · AUDIO/VIDEO/IMG)', [
+              '*!ocr* (texto en imagen)',
+              '*!removebg* (quitar fondo)',
+              '*!tts-voz* <ardilla|grave|robot|eco> <texto>',
+              '*!slowed* / *!nightcore* / *!bassboost* / *!ptt*',
+              '*!recortar* <ini> <fin>',
+              '*!comprimir* (video)',
+              '*!invertir* (audio/video)',
+              '*!gif* (video a GIF)',
+              '*!wm* <Pack | Autor>',
+              '*!attp* / *!ttp* <texto>',
+              '*!meme* <Arriba | Abajo>',
+              '*!blur* / *!pixelar* / *!bn* / *!rotar* [gr] / *!espejo*'
+            ]) +
+            seccion('🧠  𝗖𝗢𝗠𝗔𝗡𝗗𝗢𝗦 𝗘𝗫𝗧𝗥𝗔 (21–35 · IA Y PROD)', [
+              '*!resumir* / *!corregir* / *!explicar*',
+              '*!codigo* / *!debugear* / *!sql* / *!regex*',
+              '*!email* / *!cv* / *!ideas* / *!prompt*',
+              '*!transcribir* (audio a texto)',
+              '*!preguntar-img* [pregunta]',
+              '*!sinonimos* / *!definir* <palabra>'
+            ]) +
+            seccion('🛡️  𝗖𝗢𝗠𝗔𝗡𝗗𝗢𝗦 𝗘𝗫𝗧𝗥𝗔 (36–55 · MODERACIÓN)', [
+              '*!warn* / *!unwarn* / *!warns* [@user]',
+              '*!mute* @user <min> / *!unmute* @user',
+              '*!antispam* / *!antitoxico* / *!antiviewonce* / *!antidelete* / *!solo-admins* <on|off>',
+              '*!setdespedida* / *!setbienvenida* <texto>',
+              '*!limpiar* [cant] / *!fantasmas* / *!kickfantasmas*',
+              '*!encuesta* <Preg | Op1 | Op2>',
+              '*!fijar* <texto> / *!anuncio* / *!reglas* / *!setreglas* <texto>'
+            ]) +
+            seccion('📈  𝗖𝗢𝗠𝗔𝗡𝗗𝗢𝗦 𝗘𝗫𝗧𝗥𝗔 (56–75 · FINANZAS Y DATOS)', [
+              '*!dolar* / *!cripto* [moneda] / *!convertir* <monto> <DE> <A>',
+              '*!letra* <Artista - Canción> / *!spotify* <canción>',
+              '*!pelicula* / *!serie* / *!anime* / *!manga* <nombre>',
+              '*!juego* / *!steam* <juego>',
+              '*!feriados* [PAÍS] / *!sismos* / *!nasa*',
+              '*!receta* <plato> / *!libro* <título> / *!pais* <país>',
+              '*!qr-leer* / *!github-user* <user> / *!npm* <paquete>'
             ]) +
             seccion('🛠️  𝗖𝗢𝗠𝗔𝗡𝗗𝗢𝗦 𝗘𝗫𝗧𝗥𝗔 (76–90 · DEV Y TEXTO)', [
-              `*${p}json* / *${p}hash* <alg> <txt> / *${p}jwt* <token> / *${p}cron* <exp>`,
-              `*${p}lorem* [1-5] / *${p}diff* <a ||| b> / *${p}reemplazar* <v | n | txt>`,
-              `*${p}extraer-links* / *${p}extraer-emails*`,
-              `*${p}zalgo* / *${p}fancy* / *${p}ascii* <texto>`,
-              `*${p}cuenta-regresiva* <AAAA-MM-DD> / *${p}cronometro* [seg]`,
-              `*${p}nota* <Tít | Txt> / *${p}misnotas* / *${p}vernota* <n>`
+              '*!json* / *!hash* <alg> <txt> / *!jwt* <token> / *!cron* <exp>',
+              '*!lorem* [1-5] / *!diff* <a ||| b> / *!reemplazar* <v | n | txt>',
+              '*!extraer-links* / *!extraer-emails*',
+              '*!zalgo* / *!fancy* / *!ascii* <texto>',
+              '*!cuenta-regresiva* <AAAA-MM-DD> / *!cronometro* [seg]',
+              '*!nota* <Tít | Txt> / *!misnotas* / *!vernota* <n>'
             ]) +
             seccion('🎉  𝗖𝗢𝗠𝗔𝗡𝗗𝗢𝗦 𝗘𝗫𝗧𝗥𝗔 (91–100 · SOCIAL Y JUEGOS)', [
-              `*${p}afk* [motivo] / *${p}cumple* <DD-MM> / *${p}cumples*`,
-              `*${p}topmensajes* / *${p}rep* @user / *${p}pareja* / *${p}top* [tema]`,
-              `*${p}verdad* / *${p}reto* / *${p}sugerencia* <idea>`
+              '*!afk* [motivo] / *!cumple* <DD-MM> / *!cumples*',
+              '*!topmensajes* / *!rep* @user / *!pareja* / *!top* [tema]',
+              '*!verdad* / *!reto* / *!sugerencia* <idea>'
             ]);
 
           const mm = leerDoc('menumedia', {})[botId];
@@ -2381,26 +2615,29 @@ if (command === 'setmenu' || command === 'resetmenu') {
           }
 
 
-const mm = leerDoc('menumedia', {})[botId];
-try {
-  let envio;
-  if (mm?.b64 || mm?.url) {
-    const fuente = mm.b64 ? Buffer.from(mm.b64, 'base64') : { url: mm.url };
-    envio = mm.tipo === 'video'
-      ? { video: fuente, gifPlayback: true, caption: encabezado }
-      : { image: fuente, caption: encabezado };
-  } else {
-    envio = {
-      video: { url: 'https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExdnpqajRrbHV4M2lmZGJjcmJ4eW96M2lzZXlxdGtmZmduMno0cDNkeCZlcD12MV9naWZzX3NlYXJjaCZjdD1n/0hOv2XU9mvAFOyKq2e/giphy.mp4' },
-      gifPlayback: true,
-      caption: encabezado
-    };
-  }
-  await sock.sendMessage(from, envio);
-} catch (e) {
-  console.error('[menu media]:', e.message);
-  await sock.sendMessage(from, { text: encabezado });
-}
+          const mm = leerDoc('menumedia', {})[botId];
+          try {
+            let envio;
+            if (mm?.b64 || mm?.url) {
+              const fuente = mm.b64 ? Buffer.from(mm.b64, 'base64') : { url: mm.url };
+              envio = mm.tipo === 'video'
+                ? { video: fuente, gifPlayback: true, caption: encabezado }
+                : { image: fuente, caption: encabezado };
+            } else {
+              envio = {
+                video: { url: 'https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExdnpqajRrbHV4M2lmZGJjcmJ4eW96M2lzZXlxdGtmZmduMno0cDNkeCZlcD12MV9naWZzX3NlYXJjaCZjdD1n/0hOv2XU9mvAFOyKq2e/giphy.mp4' },
+                gifPlayback: true,
+                caption: encabezado
+              };
+            }
+            await sock.sendMessage(from, envio);
+          } catch (e) {
+            console.error('[menu media]:', e.message);
+            await sock.sendMessage(from, { text: encabezado });
+          }
+
+
+
 
         } else if (command === 'dog') {
           const res = await fetch('https://dog.ceo/api/breeds/image/random');
