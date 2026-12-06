@@ -3519,23 +3519,28 @@ try {
     }
   }
 
-      else if(command === "ship")
-      {
-        const authorJID = msg.fromMe
-        const ctxx = msg.extendedTextMessage?.contextInfo.quotedMessage
-        const mencionn = ctxx?.mentionedJid
-        if(!mencionn.length < 2)
-
-        {
-          await reply("Debes mencionar a dos personas para shipear.")
+              } else if (command === 'ship') {
+        const ctxShip = contenido?.extendedTextMessage?.contextInfo;
+        const mencionn = ctxShip?.mentionedJid || [];
+        if (mencionn.length < 2) {
+          await reply('Debes mencionar a dos personas para shipear.');
+          continue;
         }
-        const p1 = mencionn[0]
-        const p2 = mencionn[1]
-        const n1 = p1.split("@")[0].split(':')[0]
-        const n2 = p2.split("@")[0].split(':')[0]
-        let ra_ship = Math.floor(Math.random() * 100)
-        await sock.sendMessage(from, { text: `EL % de amor entre: @${n1} y @${n1} sea: ${ra_ship} %`, mentions: [n1, n2]})
+        const p1 = mencionn[0];
+        const p2 = mencionn[1];
+        const n1 = String(p1).split('@')[0].split(':')[0];
+        const n2 = String(p2).split('@')[0].split(':')[0];
+        const ra_ship = Math.floor(Math.random() * 101);
+        await sock.sendMessage(
+          from,
+          {
+            text: `💘 El % de amor entre @${n1} y @${n2} es: *${ra_ship}%*`,
+            mentions: [p1, p2]
+          },
+          { quoted: msg }
+        );
       }
+
       else if(command === "reiniciar")
       {
         let ahora = Date.now()
