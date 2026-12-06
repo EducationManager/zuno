@@ -12,7 +12,6 @@ function crearWebSubbots({
 }) {
   const app = express();
   app.use(express.json());
-  app.use(express.static(path.join(__dirname, 'public')));
 
   function cargarDoc() {
     const doc = leerDoc ? leerDoc('subbots', { lista: [] }) : { lista: [] };
@@ -28,7 +27,11 @@ function crearWebSubbots({
   }
 
   app.get('/', (_req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'subbots.html'));
+    res.sendFile(path.join(__dirname, 'subbots.html'));
+  });
+
+  app.get('/subbots.html', (_req, res) => {
+    res.sendFile(path.join(__dirname, 'subbots.html'));
   });
 
   app.get('/api/subbots', (_req, res) => {
