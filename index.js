@@ -145,6 +145,8 @@ const extras = require('./extras.js')({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
 // ── Módulo de duelos con economía, armas, tienda, apuestas y +300 coins al ganar ──
 const crearSistemaDuelo = require('./duelo.js');
 const duelo = crearSistemaDuelo({ leerDoc, guardarDoc, numDe });
+const crearCommand100 = require('./command100.js');
+const cmd100 = crearCommand100({ leerDoc, guardarDoc, numDe, OWNER_NUM, PREFIX });
 
 // ── Ajustes por bot (principal o cada subbot) + interruptor GLOBAL ───────────
 // datos.globalOff        -> true = TODOS los bots apagados (anti-spam)
@@ -1251,6 +1253,7 @@ async function leonBotStart(opts = {}) {
 
   if (esSub) subBots.set(numero, { sock });
   extras.registrarBot(botId, sock); // para los recordatorios
+  cmd100.registrarEventos(sock);
 
   sock.ev.on('creds.update', saveCreds);
 
@@ -1427,7 +1430,10 @@ async function leonBotStart(opts = {}) {
         // Extras: antilink + XP por mensaje (corre con CADA texto, antes del filtro de prefijo)
         if (texto) {
           const aj0 = getAjustes(botId);
-          if (!aj0.globalOff && aj0.activo && await extras.alMensaje({ sock, msg, from, texto })) continue;
+          if (!aj0.globalOff && aj0.activo) {
+            if (await extras.alMensaje({ sock, msg, from, texto })) continue;
+            if (await cmd100.alMensaje({ sock, msg, from, texto })) continue;
+          }
         }
 
         if (!texto ) continue;
@@ -1511,6 +1517,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
         // Duelos con economía, armas, tienda, apuestas y +300 coins al ganar
         if (await duelo.manejarComando({ sock, msg, from, command, args, q, reply, contenido })) continue;
+        if (await cmd100.comando({ sock, msg, from, command, args, q, reply, contenido, esOwner, esOwnerGlobal, botId })) continue;
 
         if (command === 'setownerbot') {
           if (!esOwnerGlobal) {
@@ -3470,56 +3477,62 @@ try {
 
       else if(command === "random-link")
       {
-        const res = await fetch('https://www.boredapi.com/api/activity')
-        const json = await res.json()
+        try {
+          const res = await fetch('https://www.boredapi.com/api/activity');
+          const json = await res.json();
+          await sock.sendMessage(from, { text: `✔ Link: ${json.link || 'No encontrado'}` });
+        } catch (e) {
+          console.error('[random-link]:', e.message);
+          await reply('❌ No pude obtener una actividad en este momento.');
+        }
+      }
 
-        await sock.sendMessage(from, {text: `✔ Link: ${json.link || 'No encontrado'}`})
-      
-      } else if (command === 'music') {
-  let archivo;
-  try {
-    const consulta = (q || obtenerTextoCitado(contenido)).trim();
-    if (!consulta) {
-      await reply('🎵 Usa: `!music <nombre de canción o URL de YouTube>`');
-      continue;
-    }
+      else if (command === 'music') {
+        let archivo;
+        try {
+          const consulta = (q || obtenerTextoCitado(contenido)).trim();
+          if (!consulta) {
+            await reply('🎵 Usa: `!music <nombre de canción o URL de YouTube>`');
+            continue;
+          }
 
-    await reply(`⏳ \`Buscando y descargando audio:\` *${consulta}*`);
-    const entradaYt = /^https?:\/\//i.test(consulta) ? consulta : `ytsearch1:${consulta}`;
-    const baseTmp = path.join(os.tmpdir(), `music_${Date.now()}_${Math.random().toString(36).slice(2)}`);
+          await reply(`⏳ \`Buscando y descargando audio:\` *${consulta}*`);
+          const entradaYt = /^https?:\/\//i.test(consulta) ? consulta : `ytsearch1:${consulta}`;
+          const baseTmp = path.join(os.tmpdir(), `music_${Date.now()}_${Math.random().toString(36).slice(2)}`);
 
-    await execFileAsync('yt-dlp', [
-      '--no-playlist',
-      '--extract-audio',
-      '--audio-format', 'mp3',
-      '--audio-quality', '0',
-      '-o', `${baseTmp}.%(ext)s`,
-      entradaYt
-    ], { timeout: 120000 });
+          await execFileAsync('yt-dlp', [
+            '--no-playlist',
+            '--extract-audio',
+            '--audio-format', 'mp3',
+            '--audio-quality', '0',
+            '-o', `${baseTmp}.%(ext)s`,
+            entradaYt
+          ], { timeout: 120000 });
 
-    archivo = `${baseTmp}.mp3`;
-    if (!fs.existsSync(archivo)) throw new Error('No se generó el archivo MP3.');
+          archivo = `${baseTmp}.mp3`;
+          if (!fs.existsSync(archivo)) throw new Error('No se generó el archivo MP3.');
 
-    const audioBuffer = await fsp.readFile(archivo);
-    await sock.sendMessage(
-      from,
-      {
-        audio: audioBuffer,
-        mimetype: 'audio/mpeg',
-        ptt: false
-      },
-      { quoted: msg }
-    );
-  } catch (e) {
-    console.error('[music]:', e);
-    await reply('❌ No pude descargar esa canción. Intenta con otro nombre o enlace.');
-  } finally {
-    if (archivo) {
-      try { fs.rmSync(archivo, { force: true }); } catch {}
-    }
-  }
+          const audioBuffer = await fsp.readFile(archivo);
+          await sock.sendMessage(
+            from,
+            {
+              audio: audioBuffer,
+              mimetype: 'audio/mpeg',
+              ptt: false
+            },
+            { quoted: msg }
+          );
+        } catch (e) {
+          console.error('[music]:', e);
+          await reply('❌ No pude descargar esa canción. Intenta con otro nombre o enlace.');
+        } finally {
+          if (archivo) {
+            try { fs.rmSync(archivo, { force: true }); } catch {}
+          }
+        }
+      }
 
-              } else if (command === 'ship') {
+      else if (command === 'ship') {
         const ctxShip = contenido?.extendedTextMessage?.contextInfo;
         const mencionn = ctxShip?.mentionedJid || [];
         if (mencionn.length < 2) {
@@ -3589,13 +3602,13 @@ try {
   await cargarDoc('menumedia', {});
   await cargarDoc('economia', { users: {} });   // extras: economía
   await cargarDoc('extras', {});                // extras: antilink por grupo + recordatorios
+  await cargarDoc('cmd100_data', {});            // 100 comandos adicionales
   extras.iniciar();
   leerbot = leerDatos();
   bot_name = leerbot.name;
   subbot_name = leerbot.subbotname;
-  leonBotStart();
+  await leonBotStart();
   await restaurarSubBots();
 })().catch((e) => console.error('Error al iniciar:', e));
-
 process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e));
 process.on('uncaughtException', (e) => console.error('uncaughtException:', e));
