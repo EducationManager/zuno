@@ -3545,11 +3545,8 @@ try {
   bot_name = leerbot.name;
   subbot_name = leerbot.subbotname;
   leonBotStart();
-  restaurarSubBots();
+  await restaurarSubBots();
 })().catch((e) => console.error('Error al iniciar:', e));
+
 process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e));
-process.on('uncaughtException', (e) => console.error('uncaughtException:', e));                                               
-  restaurarSubBots();
-})().catch((e) => console.error('Error al iniciar:', e));
-process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e));
-process.on('uncaughtException', (e) => console.error('uncaughtException:', e));                                               
+process.on('uncaughtException', (e) => console.error('uncaughtException:', e));
