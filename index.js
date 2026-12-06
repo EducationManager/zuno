@@ -3480,12 +3480,17 @@ try {
         const authorJID = msg.fromMe
         const ctxx = msg.extendedTextMessage?.contextInfo.quotedMessage
         const mencionn = ctxx?.mentionedJid
-        if(!q.mencionn)
+        if(!mencionn.length < 2)
+
         {
-          await reply("Debes mencionar a alguien.")
+          await reply("Debes mencionar a dos personas para shipear.")
         }
+        const p1 = mencionn[0]
+        const p2 = mencionn[1]
+        const n1 = p1.split("@")[0].split(':')[0]
+        const n2 = p2.split("@")[0].split(':')[0]
         let ra_ship = Math.floor(Math.random() * 100)
-        await sock.sendMessage(from, { text: `EL % de amor entre: @${mencionn.split("@")[0]} y @${authorJID.split('@')[0]} sea: ${ra_ship} %`, mentions: [authorJID, mencionn]})
+        await sock.sendMessage(from, { text: `EL % de amor entre: @${n1} y @${n1} sea: ${ra_ship} %`, mentions: [n1, n2]})
       }
       else if(command === "reiniciar")
       {
@@ -3540,6 +3545,10 @@ try {
   bot_name = leerbot.name;
   subbot_name = leerbot.subbotname;
   await leonBotStart();
+  await restaurarSubBots();
+})().catch((e) => console.error('Error al iniciar:', e));
+process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e));
+process.on('uncaughtException', (e) => console.error('uncaughtException:', e));                                               
   await restaurarSubBots();
 })().catch((e) => console.error('Error al iniciar:', e));
 process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e));
