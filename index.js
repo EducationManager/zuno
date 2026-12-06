@@ -3475,7 +3475,18 @@ try {
 
         await sock.sendMessage(from, {text: `✔ Link: ${json.link || 'No encontrado'}`})
       }
-
+      else if(command === "ship")
+      {
+        const authorJID = msg.fromMe
+        const ctxx = msg.extendedTextMessage?.contextInfo.quotedMessage
+        const mencionn = ctxx?.mentionedJid
+        if(!q.mencionn)
+        {
+          await reply("Debes mencionar a alguien.")
+        }
+        let ra_ship = Math.floor(Math.random() * 100)
+        await sock.sendMessage(from, { text: `EL % de amor entre: @${mencionn.split("@")[0]} y @${authorJID.split('@')[0]} sea: ${ra_ship} %`, mentions: [authorJID, mencionn]})
+      }
       else if(command === "reiniciar")
       {
         let ahora = Date.now()
@@ -3532,4 +3543,4 @@ try {
   await restaurarSubBots();
 })().catch((e) => console.error('Error al iniciar:', e));
 process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e));
-process.on('uncaughtException', (e) => console.error('uncaughtException:', e));
+process.on('uncaughtException', (e) => console.error('uncaughtException:', e));                                               
