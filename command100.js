@@ -41,19 +41,23 @@ module.exports = function crearCommand100({ leerDoc, guardarDoc, numDe, OWNER_NU
   const spamTracker = new Map(); // groupJid:sender -> [timestamps]
   const cronometrosActivos = new Map();
 
-  const getState = () => leerDoc('cmd100_data', {
-    warns: {},       // groupJid -> { num: [razones] }
-    mutes: {},       // groupJid -> { num: expireTs }
-    grupos: {},      // groupJid -> { antispam, antitoxico, antiviewonce, antidelete, soloAdmins, despedida, bienvenida, reglas, anuncio, toxicas: [] }
-    afk: {},         // num -> { motivo, desde }
-    cumples: {},     // num -> { fecha: 'DD-MM', nombre, chat }
-    mensajes: {},    // groupJid -> { num: count }
-    rep: {},         // num -> { puntos, ultimoPor: { sender: ts } }
-    notas: {}        // num -> [{ titulo, contenido, fecha }]
-  });
+  const getState = () => {
+    const raw = leerDoc('cmd100_data', {}) || {};
+    return {
+      warns: raw.warns && typeof raw.warns === 'object' ? raw.warns : {},
+      mutes: raw.mutes && typeof raw.mutes === 'object' ? raw.mutes : {},
+      grupos: raw.grupos && typeof raw.grupos === 'object' ? raw.grupos : {},
+      afk: raw.afk && typeof raw.afk === 'object' ? raw.afk : {},
+      cumples: raw.cumples && typeof raw.cumples === 'object' ? raw.cumples : {},
+      mensajes: raw.mensajes && typeof raw.mensajes === 'object' ? raw.mensajes : {},
+      rep: raw.rep && typeof raw.rep === 'object' ? raw.rep : {},
+      notas: raw.notas && typeof raw.notas === 'object' ? raw.notas : {}
+    };
+  };
   const saveState = (d) => guardarDoc('cmd100_data', d);
 
   const getGrupoCfg = (d, groupJid) => {
+    d.grupos = d.grupos || {};
     d.grupos[groupJid] = {
       antispam: false,
       antitoxico: false,
@@ -212,8 +216,7 @@ module.exports = function crearCommand100({ leerDoc, guardarDoc, numDe, OWNER_NU
     let dirty = false;
 
     // 1. Verificar si quien escribe estaba AFK -> quitar AFK
-    if (senderNum && d.afk[senderNum] && !texto.toLowerCase().startsWith(`${PREFIX}afk`)) {
-      const info = d.afk[senderNum];
+    if (senderNum && d.afk?.[senderNum] && !texto.toLowerCase().startsWith(`${PREFIX}afk`)) {
       delete d.afk[senderNum];
       dirty = true;
       await sock.sendMessage(from, {
@@ -227,7 +230,7 @@ module.exports = function crearCommand100({ leerDoc, guardarDoc, numDe, OWNER_NU
     const mencionados = ctxDe(contenido)?.mentionedJid || [];
     for (const mJid of mencionados) {
       const mNum = numDe(mJid);
-      if (d.afk[mNum]) {
+      if (d.afk?.[mNum]) {
         await sock.sendMessage(from, {
           text: `💤 @${mNum} está *AFK*: _${d.afk[mNum].motivo || 'Sin motivo'}_`,
           mentions: [mJid]
@@ -252,7 +255,7 @@ module.exports = function crearCommand100({ leerDoc, guardarDoc, numDe, OWNER_NU
       }
 
       // 4. Mute activo -> borrar mensaje
-      const expMute = d.mutes[from]?.[senderNum];
+      const expMute = d.mutes?.[from]?.[senderNum];
       if (expMute) {
         if (Date.now() < expMute) {
           try { await sock.sendMessage(from, { delete: msg.key }); } catch {}
@@ -464,24 +467,7 @@ module.exports = function crearCommand100({ leerDoc, guardarDoc, numDe, OWNER_NU
         const m = await obtenerMedia(sock, msg, contenido, ['stickerMessage']);
         if (!m) { await reply('🏷️ Responde a un sticker con `!wm Pack | Autor`.'); return true; }
         const [pack = 'Zuno Bot', autor = msg.pushName || 'User'] = q.split('|').map((s) => s.trim());
-        const metaJson = Buffer.from(JSON.stringify({
-          'sticker-pack-id': 'zuno-wm',
-          'sticker-pack-name': pack,
-          'sticker-pack-publisher': autor
-        }));
-        const exif = Buffer.concat([
-          Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00,
-            metaJson.length & 255, (metaJson.length >> 8) & 255, (metaJson.length >> 16) & 255, (metaJson.length >> 24) & 255,
-            0x16, 0x00, 0x00, 0x00]),
-          metaJson
-        ]);
-        // Reempaquetado rápido usando ffmpeg para limpiar EXIF previo y adjuntar nuevo
-        await conTmp(async (dir) => {
-          const inp = path.join(dir, 'in.webp');
-          await fsp.writeFile(inp, m.buffer);
-          await sock.sendMessage(from, { sticker: m.buffer, packname: pack, author: autor }, { quoted: msg });
-          void exif;
-        });
+        await sock.sendMessage(from, { sticker: m.buffer, packname: pack, author: autor }, { quoted: msg });
         return true;
       }
 
