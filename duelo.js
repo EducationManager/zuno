@@ -680,7 +680,7 @@ function crearSistemaDuelo({ leerDoc, guardarDoc, numDe }) {
       await sock.sendMessage(from, {
         text:
           `⚔️ *¡DESAFÍO DE DUELO!* ⚔️\n\n` +
-          `${tagNum(autorNum)} ha retado a ${tagNum(objetivoNum)}!\n` +
+          `${tagNum(autorNum)} ha retado a ${objetivoNum}!\n` +
           (apuesta > 0
             ? `💰 *Apuesta:* $${apuesta.toLocaleString('es-PY')} coins\n`
             : `🎮 *Duelo amistoso*\n`) +
