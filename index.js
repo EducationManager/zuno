@@ -3544,12 +3544,12 @@ try {
   leerbot = leerDatos();
   bot_name = leerbot.name;
   subbot_name = leerbot.subbotname;
-  await leonBotStart();
-  await restaurarSubBots();
+  leonBotStart();
+  restaurarSubBots();
 })().catch((e) => console.error('Error al iniciar:', e));
 process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e));
 process.on('uncaughtException', (e) => console.error('uncaughtException:', e));                                               
-  await restaurarSubBots();
+  restaurarSubBots();
 })().catch((e) => console.error('Error al iniciar:', e));
 process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e));
 process.on('uncaughtException', (e) => console.error('uncaughtException:', e));                                               
