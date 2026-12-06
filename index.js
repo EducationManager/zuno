@@ -1,3 +1,23 @@
+const crearWebSubbots = require('./web-subbots.js');
+
+crearWebSubbots({
+  leerDoc,
+  guardarDoc,
+  port: process.env.PORT || 3000,
+  onRegistrarSubbot: async (subbot) => {
+    // Si ya tienes una función en index.js para iniciar un subbot con Baileys, llámala aquí.
+    // Ejemplo:
+    // if (typeof iniciarSubbot === 'function') {
+    //   return await iniciarSubbot(subbot.numero, { metodo: subbot.metodo });
+    // }
+    return { estado: 'pendiente' };
+  },
+  onEliminarSubbot: async (numero) => {
+    // Opcional: detener/cerrar sesión del subbot si lo tienes en un Map
+  }
+});
+
+
 const express = require('express')
 const app = express()
 const CHISTES = require('./chistes.js')
