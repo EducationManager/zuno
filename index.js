@@ -3474,7 +3474,51 @@ try {
         const json = await res.json()
 
         await sock.sendMessage(from, {text: `✔ Link: ${json.link || 'No encontrado'}`})
-      }
+      
+      } else if (command === 'music') {
+  let archivo;
+  try {
+    const consulta = (q || obtenerTextoCitado(contenido)).trim();
+    if (!consulta) {
+      await reply('🎵 Usa: `!music <nombre de canción o URL de YouTube>`');
+      continue;
+    }
+
+    await reply(`⏳ \`Buscando y descargando audio:\` *${consulta}*`);
+    const entradaYt = /^https?:\/\//i.test(consulta) ? consulta : `ytsearch1:${consulta}`;
+    const baseTmp = path.join(os.tmpdir(), `music_${Date.now()}_${Math.random().toString(36).slice(2)}`);
+
+    await execFileAsync('yt-dlp', [
+      '--no-playlist',
+      '--extract-audio',
+      '--audio-format', 'mp3',
+      '--audio-quality', '0',
+      '-o', `${baseTmp}.%(ext)s`,
+      entradaYt
+    ], { timeout: 120000 });
+
+    archivo = `${baseTmp}.mp3`;
+    if (!fs.existsSync(archivo)) throw new Error('No se generó el archivo MP3.');
+
+    const audioBuffer = await fsp.readFile(archivo);
+    await sock.sendMessage(
+      from,
+      {
+        audio: audioBuffer,
+        mimetype: 'audio/mpeg',
+        ptt: false
+      },
+      { quoted: msg }
+    );
+  } catch (e) {
+    console.error('[music]:', e);
+    await reply('❌ No pude descargar esa canción. Intenta con otro nombre o enlace.');
+  } finally {
+    if (archivo) {
+      try { fs.rmSync(archivo, { force: true }); } catch {}
+    }
+  }
+
       else if(command === "ship")
       {
         const authorJID = msg.fromMe
