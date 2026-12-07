@@ -1914,7 +1914,202 @@ if (command === 'setmenu' || command === 'resetmenu') {
           await reply(`⚡ *_GAMES_* ⚡\n\n🎲 *El dado cayó en:* \`${random}\``);
         
               
-        } else if (command === 'menu') {
+        } 
+        else if (command === 'apk') {
+          const query = (q || obtenerTextoCitado(contenido)).trim();
+          if (!query) {
+            await reply('📦 Usa: `!apk <nombre de la app>` (ej. `!apk Telegram`)');
+            continue;
+          }
+          await reply(`📦 \`Buscando APK:\` *${query}*`);
+          try {
+            const url = `https://m.apkpure.com/es/search?q=${encodeURIComponent(query)}`;
+            const res = await fetch(url, { headers: { 'User-Agent': UA_NAV }, signal: AbortSignal.timeout(15000) });
+            const html = await res.text();
+            const limpiar = (s = '') => s.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+            const items = [...html.matchAll(/<a[^>]*href="([^"]*\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)]
+              .map((m) => ({ href: m[1], texto: limpiar(m[2]) }))
+              .filter((x) => x.texto && x.href && !x.href.includes('/search') && !x.href.includes('javascript:'))
+              .slice(0, 5);
+
+            if (!items.length) {
+              await reply(`❌ No encontré APKs para *${query}*.`);
+              continue;
+            }
+            const lista = items.map((it, i) => {
+              const link = it.href.startsWith('http') ? it.href : `https://m.apkpure.com${it.href}`;
+              return `*${i + 1}.* ${it.texto}\n🔗 ${link}`;
+            }).join('\n\n');
+            await reply(`📦 *Resultados APK para "${query}":*\n\n${lista}`);
+          } catch (e) {
+            console.error('[apk]:', e);
+            await reply('❌ Error al buscar el APK.');
+          }
+
+        } else if (command === 'ytmp3') {
+          let baseTmp;
+          try {
+            const consulta = (q || obtenerTextoCitado(contenido)).trim();
+            if (!consulta) {
+              await reply('🎧 Usa: `!ytmp3 <URL o nombre>`');
+              continue;
+            }
+            await reply(`⏳ \`Descargando MP3:\` *${consulta}*`);
+            const entrada = /^https?:\/\//i.test(consulta) ? consulta : `ytsearch1:${consulta}`;
+            baseTmp = path.join(os.tmpdir(), `ytmp3_${Date.now()}_${Math.random().toString(36).slice(2)}`);
+            await execFileAsync('yt-dlp', [
+              '--no-playlist',
+              '--extract-audio',
+              '--audio-format', 'mp3',
+              '--audio-quality', '0',
+              '-o', `${baseTmp}.%(ext)s`,
+              entrada
+            ], { timeout: 120000 });
+            const mp3Path = `${baseTmp}.mp3`;
+            if (!fs.existsSync(mp3Path)) throw new Error('No se generó el MP3');
+            const buf = await fsp.readFile(mp3Path);
+            await sock.sendMessage(from, { audio: buf, mimetype: 'audio/mpeg', ptt: false }, { quoted: msg });
+          } catch (e) {
+            console.error('[ytmp3]:', e);
+            await reply('❌ No pude descargar el audio.');
+          } finally {
+            if (baseTmp) {
+              for (const ext of ['.mp3', '.m4a', '.webm', '.opus']) {
+                try { fs.rmSync(`${baseTmp}${ext}`, { force: true }); } catch {}
+              }
+            }
+          }
+
+        } else if (command === 'yt-thumb') {
+          const rawUrl = (q || obtenerTextoCitado(contenido)).trim();
+          const m = rawUrl.match(/(?:v=|youtu\.be\/|shorts\/)([A-Za-z0-9_-]{11})/);
+          if (!m?.[1]) {
+            await reply('🖼️ Usa: `!yt-thumb <URL de YouTube>`');
+            continue;
+          }
+          const vid = m[1];
+          const thumbUrl = `https://i.ytimg.com/vi/${vid}/maxresdefault.jpg`;
+          await sock.sendMessage(from, {
+            image: { url: thumbUrl },
+            caption: `🖼️ *Miniatura de YouTube* (\`${vid}\`)`
+          }, { quoted: msg });
+
+        } else if (['ig-dl', 'fb-dl', 'x-dl', 'pin-dl', 'reddit-dl'].includes(command)) {
+          let archivo;
+          try {
+            const url = (q || obtenerTextoCitado(contenido)).trim();
+            if (!/^https?:\/\//i.test(url)) {
+              await reply(`⬇️ Usa: \`!${command} <URL>\``);
+              continue;
+            }
+            await reply(`⏳ \`Descargando desde ${command.replace('-dl', '').toUpperCase()}...\` ⏳`);
+            archivo = path.join(os.tmpdir(), `${command.replace('-', '_')}_${Date.now()}.mp4`);
+            await execFileAsync('yt-dlp', [
+              '--no-playlist',
+              '-f', 'b[ext=mp4]/b',
+              '-o', archivo,
+              url
+            ], { timeout: 120000 });
+            if (!fs.existsSync(archivo)) throw new Error('Archivo no generado');
+            const buf = await fsp.readFile(archivo);
+            await sock.sendMessage(from, {
+              video: buf,
+              mimetype: 'video/mp4',
+              caption: `⚡ *_Descargas_* ⚡\n\nListo.`
+            }, { quoted: msg });
+          } catch (e) {
+            console.error(`[${command}]:`, e);
+            await reply(`❌ No pude descargar ese enlace con \`!${command}\`.`);
+          } finally {
+            if (archivo) { try { fs.rmSync(archivo, { force: true }); } catch {} }
+          }
+
+        } else if (command === 'soundcloud-dl') {
+          let baseTmp;
+          try {
+            const url = (q || obtenerTextoCitado(contenido)).trim();
+            if (!/^https?:\/\/(on\.)?soundcloud\.com\//i.test(url)) {
+              await reply('🎶 Usa: `!soundcloud-dl <URL de SoundCloud>`');
+              continue;
+            }
+            await reply('⏳ `Descargando pista de SoundCloud...` ⏳');
+            baseTmp = path.join(os.tmpdir(), `sc_${Date.now()}`);
+            await execFileAsync('yt-dlp', [
+              '--no-playlist',
+              '--extract-audio',
+              '--audio-format', 'mp3',
+              '-o', `${baseTmp}.%(ext)s`,
+              url
+            ], { timeout: 120000 });
+            const mp3Path = `${baseTmp}.mp3`;
+            if (!fs.existsSync(mp3Path)) throw new Error('MP3 no generado');
+            const buf = await fsp.readFile(mp3Path);
+            await sock.sendMessage(from, { audio: buf, mimetype: 'audio/mpeg', ptt: false }, { quoted: msg });
+          } catch (e) {
+            console.error('[soundcloud-dl]:', e);
+            await reply('❌ No pude descargar esa pista de SoundCloud.');
+          } finally {
+            if (baseTmp) {
+              for (const ext of ['.mp3', '.m4a', '.ogg']) {
+                try { fs.rmSync(`${baseTmp}${ext}`, { force: true }); } catch {}
+              }
+            }
+          }
+
+        } else if (command === 'fdroid') {
+          const appName = (q || obtenerTextoCitado(contenido)).trim();
+          if (!appName) {
+            await reply('🤖 Usa: `!fdroid <nombre de app open-source>`');
+            continue;
+          }
+          try {
+            const res = await fetch(`https://search.f-droid.org/api/search_apps?q=${encodeURIComponent(appName)}`, {
+              headers: { 'User-Agent': UA_NAV }
+            });
+            const data = await res.json();
+            const apps = (data?.apps || []).slice(0, 5);
+            if (!apps.length) {
+              await reply(`❌ Sin resultados en F-Droid para *${appName}*.`);
+              continue;
+            }
+            const out = apps.map((a, i) =>
+              `*${i + 1}. ${a.name || a.packageName}*\n` +
+              `📦 \`${a.packageName}\`\n` +
+              `🔗 https://f-droid.org/es/packages/${a.packageName}/`
+            ).join('\n\n');
+            await reply(`🤖 *F-Droid:*\n\n${out}`);
+          } catch (e) {
+            console.error('[fdroid]:', e);
+            await reply('❌ Error consultando F-Droid.');
+          }
+
+        } else if (command === 'gh-zip') {
+          const repo = (q || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '');
+          const partes = repo.split('/').filter(Boolean);
+          if (partes.length < 2) {
+            await reply('📦 Usa: `!gh-zip <usuario/repositorio>`');
+            continue;
+          }
+          const [user, name] = partes;
+          await reply(
+            `📦 *Descarga ZIP GitHub:*\n` +
+            `• *main:* https://github.com/${user}/${name}/archive/refs/heads/main.zip\n` +
+            `• *master:* https://github.com/${user}/${name}/archive/refs/heads/master.zip`
+          );
+
+        } else if (command === 'favicon') {
+          const dom = (q || '').trim().replace(/^https?:\/\//i, '').split('/')[0];
+          if (!dom) {
+            await reply('🌐 Usa: `!favicon <dominio.com>`');
+            continue;
+          }
+          const favUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(dom)}&sz=128`;
+          await sock.sendMessage(from, {
+            image: { url: favUrl },
+            caption: `🌐 *Favicon:* \`${dom}\``
+          }, { quoted: msg });
+            }
+else if (command === 'menu') {
           const nombre = msg.pushName || 'Sin Nombre';
           const ler = leerDoc('listc', { list: '' });
           const linea = '▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬';
