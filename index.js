@@ -2779,7 +2779,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           await reply(chat.choices[0].message.content)
 
         
-        } } else if (command === 'play' || command === 'spotify') {
+        } else if (command === 'play' || command === 'spotify') {
           const tmpFiles = [];
           try {
             const consulta = (q || obtenerTextoCitado(contenido)).trim();
