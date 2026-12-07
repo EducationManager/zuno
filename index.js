@@ -1,4 +1,4 @@
-const express = require('express')
+﻿const express = require('express')
 const app = express()
 const CHISTES = require('./chistes.js')
 let ultimoQR = null;      // último QR emitido por WhatsApp (solo mientras no esté vinculado)
@@ -2194,6 +2194,11 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const seccion = (titulo, cmds) =>
             `${linea}\n${titulo}\n${linea}\n\n` + cmds.map((c) => `  ◈ ${c}`).join('\n') + '\n\n';
 
+          const customCmds = Object.keys(leerDoc('comandos_custom', {})[botId] || {});
+          const seccionCustom = customCmds.length
+            ? seccion('🧩  𝗖𝗢𝗠𝗔𝗡𝗗𝗢𝗦 𝗖𝗨𝗦𝗧𝗢𝗠', customCmds.map((c) => `*!${c}*`))
+            : '';
+
           const encabezado =
             `┏━━━━━━━━━━━━━━━━━━━┓\n` +
             `      ${esSub ? (subbot_name || bot_name) : bot_name}\n` +
@@ -2218,6 +2223,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!duelo* <@usuario> [apuesta] / *!comprarbotiquin* / *!armas* / *!equipar* / *!equipo*',
               '*!clanes* / *!crear-clan* / *!unir-clan* / *!salir-clan* / *!borrar-clan* / *!clan-guerra*'
             ]) +
+           
             seccion('⚔️  𝗔𝗖𝗖𝗜𝗢𝗡𝗘𝗦', [
               '*!insultar* <@usuario>',
               '*!bofetada* <@usuario>',
@@ -2257,7 +2263,19 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!facepalm* <@usuario>',
               '*!correr*',
               '*!tonto* <@usuario>',
-              '*!probably* <@usuario>'
+              '*!probably* <@usuario>',
+              '*!traicionar* / *!espiar* / *!amenazar* / *!retar* / *!robar-turno* / *!celar* / *!ignorar* <@usuario>',
+              '*!provocar* / *!culpar* / *!exponer* / *!desafiar* / *!chantajear* / *!abducir* / *!congelar* <@usuario>',
+              '*!hipnotizar* / *!invocar* / *!maldecir* / *!bendecir* / *!coronar* / *!destronar* <@usuario>'
+            ]) +
+            seccion('💻  𝗣𝗥𝗢𝗚𝗥𝗔𝗠𝗔𝗖𝗜𝗢́𝗡', [
+              '*!camel* / *!pascal* / *!snake* / *!kebab* / *!constant* / *!semver*',
+              '*!jsonfmt* / *!jsonmin* / *!jsonval* / *!esc* / *!unesc* / *!qs*',
+              '*!sha256* / *!md5* / *!sha1* / *!hmac* / *!jwtdec* / *!b64url* / *!deb64url* / *!nanoid*',
+              '*!bytes* / *!debytes* / *!decbin* / *!bindec* / *!dechex* / *!hexdec* / *!ascii* / *!chrcode*',
+              '*!rgbhex* / *!hexrgb* / *!rem* / *!px* / *!aspect* / *!chmod*',
+              '*!regla3* / *!lerp* / *!clamp* / *!maprange* / *!gcd* / *!mcm* / *!primo* / *!factorial* / *!fib*',
+              '*!promedio* / *!minmax* / *!dedup* / *!sortnum* / *!cronexp* / *!httpcode* / *!status*'
             ]) +
             seccion('🤖  𝗜𝗔', [
               '*!asistente* <pregunta>',
@@ -2358,6 +2376,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!subbots* (lista, solo dueño)',
               '*!delsubbot* <número>'
             ]) +
+            seccionCustom +
             seccion('ℹ️  𝗜𝗡𝗙𝗢', [
               '*!ping*',
               '*!stats*',
@@ -2387,8 +2406,10 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!activarbot* / *!desactivarbot* (solo este bot)',
               '*!activar-bienvenida* / *!desactivar-bienvenida*',
               '*!globaloff* / *!globalon* (todos los bots, solo dueño principal)',
-              '*!cname* <nombre>'
+              '*!cname* <nombre>',
+              '*!crear-comando* <nombre> <1-5 sentencias>'
             ]) +
+          
             seccion('⚡  𝗖𝗢𝗠𝗔𝗡𝗗𝗢𝗦 𝗘𝗫𝗧𝗥𝗔 (1–20 · AUDIO/VIDEO/IMG)', [
               '*!ocr* (texto en imagen)',
               '*!removebg* (quitar fondo)',
@@ -2423,7 +2444,6 @@ if (command === 'setmenu' || command === 'resetmenu') {
             seccion('📈  𝗖𝗢𝗠𝗔𝗡𝗗𝗢𝗦 𝗘𝗫𝗧𝗥𝗔 (56–75 · FINANZAS Y DATOS)', [
               '*!dolar* / *!cripto* [moneda] / *!convertir* <monto> <DE> <A>',
               '*!letra* <Artista - Canción> / *!spotify* <canción>',
-              
               '*!juego* / *!steam* <juego>',
               '*!feriados* [PAÍS] / *!sismos* / *!nasa*',
               '*!receta* <plato> / *!libro* <título> / *!pais* <país>',
@@ -2464,7 +2484,255 @@ if (command === 'setmenu' || command === 'resetmenu') {
             await sock.sendMessage(from, { text: encabezado });
           }
 
-        } else if (command === 'dog') {
+        
+        } else if (command === 'camel') {
+          const t = q || obtenerTextoCitado(contenido);
+          if (!t) { await reply('💻 Usa: `!camel <texto o snake_case>`'); continue; }
+          const out = t.trim().toLowerCase().replace(/[^a-z0-9]+(.)/g, (_, c) => c.toUpperCase()).replace(/[^a-z0-9]/gi, '');
+          await reply(`\`${out}\``);
+        } else if (command === 'pascal') {
+          const t = q || obtenerTextoCitado(contenido);
+          if (!t) { await reply('💻 Usa: `!pascal <texto o camelCase>`'); continue; }
+          const sep = t.replace(/([a-z])([A-Z])/g, '$1 $2');
+          const out = sep.trim().toLowerCase().replace(/(?:^|[^a-z0-9]+)([a-z0-9])/g, (_, c) => c.toUpperCase());
+          await reply(`\`${out}\``);
+        } else if (command === 'snake') {
+          const t = q || obtenerTextoCitado(contenido);
+          if (!t) { await reply('💻 Usa: `!snake <texto o camelCase>`'); continue; }
+          const out = t.replace(/([a-z0-9])([A-Z])/g, '$1_$2').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+          await reply(`\`${out}\``);
+        } else if (command === 'kebab') {
+          const t = q || obtenerTextoCitado(contenido);
+          if (!t) { await reply('💻 Usa: `!kebab <texto o camelCase>`'); continue; }
+          const out = t.replace(/([a-z0-9])([A-Z])/g, '$1-$2').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          await reply(`\`${out}\``);
+        } else if (command === 'constant') {
+          const t = q || obtenerTextoCitado(contenido);
+          if (!t) { await reply('💻 Usa: `!constant <nombre_variable>`'); continue; }
+          const out = t.replace(/([a-z0-9])([A-Z])/g, '$1_$2').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
+          await reply(`\`${out}\``);
+        } else if (command === 'jsonfmt') {
+          const raw = q || obtenerTextoCitado(contenido);
+          if (!raw) { await reply('💻 Usa: `!jsonfmt <json>`'); continue; }
+          try { await reply('```json\n' + JSON.stringify(JSON.parse(raw), null, 2).slice(0, 3800) + '\n```'); }
+          catch (e) { await reply(`❌ JSON inválido: ${e.message}`); }
+        } else if (command === 'jsonmin') {
+          const raw = q || obtenerTextoCitado(contenido);
+          if (!raw) { await reply('💻 Usa: `!jsonmin <json>`'); continue; }
+          try { await reply('`' + JSON.stringify(JSON.parse(raw)).slice(0, 3800) + '`'); }
+          catch (e) { await reply(`❌ JSON inválido: ${e.message}`); }
+        } else if (command === 'jsonval') {
+          const raw = q || obtenerTextoCitado(contenido);
+          if (!raw) { await reply('💻 Usa: `!jsonval <json>`'); continue; }
+          try { JSON.parse(raw); await reply('✅ JSON válido.'); }
+          catch (e) { await reply(`❌ JSON inválido: ${e.message}`); }
+        } else if (command === 'sha256') {
+          const t = q || obtenerTextoCitado(contenido);
+          if (!t) { await reply('💻 Usa: `!sha256 <texto>`'); continue; }
+          const { createHash } = require('node:crypto');
+          await reply('`' + createHash('sha256').update(t).digest('hex') + '`');
+        } else if (command === 'md5') {
+          const t = q || obtenerTextoCitado(contenido);
+          if (!t) { await reply('💻 Usa: `!md5 <texto>`'); continue; }
+          const { createHash } = require('node:crypto');
+          await reply('`' + createHash('md5').update(t).digest('hex') + '`');
+        } else if (command === 'sha1') {
+          const t = q || obtenerTextoCitado(contenido);
+          if (!t) { await reply('💻 Usa: `!sha1 <texto>`'); continue; }
+          const { createHash } = require('node:crypto');
+          await reply('`' + createHash('sha1').update(t).digest('hex') + '`');
+        } else if (command === 'hmac') {
+          const [clave, ...rest] = q.split('|').map((s) => s.trim());
+          const msgTxt = rest.join('|');
+          if (!clave || !msgTxt) { await reply('💻 Usa: `!hmac clave | mensaje`'); continue; }
+          const { createHmac } = require('node:crypto');
+          await reply('`' + createHmac('sha256', clave).update(msgTxt).digest('hex') + '`');
+        } else if (command === 'jwtdec') {
+          const tok = (q || obtenerTextoCitado(contenido)).trim();
+          const partes = tok.split('.');
+          if (partes.length < 2) { await reply('❌ Token JWT inválido.'); continue; }
+          try {
+            const dec = (p) => JSON.parse(Buffer.from(p.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+            await reply('```json\n' + JSON.stringify({ header: dec(partes[0]), payload: dec(partes[1]) }, null, 2).slice(0, 3800) + '\n```');
+          } catch { await reply('❌ No pude decodificar el JWT.'); }
+        } else if (command === 'bytes') {
+          const n = Number(args[0]);
+          if (Number.isNaN(n) || n < 0) { await reply('💻 Usa: `!bytes <cantidad>`'); continue; }
+          const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+          if (n === 0) { await reply('0 B'); continue; }
+          const i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+          await reply(`*${(n / Math.pow(1024, i)).toFixed(2)} ${u[i]}*`);
+        } else if (command === 'debytes') {
+          const m = q.trim().match(/^([\d.]+)\s*(b|kb|mb|gb|tb)$/i);
+          if (!m) { await reply('💻 Usa: `!debytes 5 MB`'); continue; }
+          const mult = { b: 1, kb: 1024, mb: 1024 ** 2, gb: 1024 ** 3, tb: 1024 ** 4 }[m[2].toLowerCase()];
+          await reply(`*${Math.round(Number(m[1]) * mult)} bytes*`);
+        } else if (command === 'decbin') {
+          const n = parseInt(args[0], 10);
+          if (Number.isNaN(n)) { await reply('💻 Usa: `!decbin 42`'); continue; }
+          await reply('`' + (n >>> 0).toString(2) + '`');
+        } else if (command === 'bindec') {
+          const b = (args[0] || '').trim();
+          if (!/^[01]+$/.test(b)) { await reply('💻 Usa: `!bindec 101010`'); continue; }
+          await reply(`*${parseInt(b, 2)}*`);
+        } else if (command === 'dechex') {
+          const n = parseInt(args[0], 10);
+          if (Number.isNaN(n)) { await reply('💻 Usa: `!dechex 255`'); continue; }
+          await reply('`0x' + n.toString(16).toUpperCase() + '`');
+        } else if (command === 'hexdec') {
+          const h = (args[0] || '').replace(/^0x/i, '').trim();
+          if (!/^[0-9a-f]+$/i.test(h)) { await reply('💻 Usa: `!hexdec ff`'); continue; }
+          await reply(`*${parseInt(h, 16)}*`);
+        } else if (command === 'ascii') {
+          const c = q || obtenerTextoCitado(contenido);
+          if (!c) { await reply('💻 Usa: `!ascii A`'); continue; }
+          await reply([...c].map((ch) => `\`${ch}\` → *${ch.charCodeAt(0)}*`).join('\n').slice(0, 3800));
+        } else if (command === 'chrcode') {
+          const nums = q.trim().split(/[\s,]+/).map(Number).filter((x) => !Number.isNaN(x));
+          if (!nums.length) { await reply('💻 Usa: `!chrcode 72 111 108 97`'); continue; }
+          await reply('`' + String.fromCharCode(...nums) + '`');
+        } else if (command === 'rgbhex') {
+          const [r, g, b] = q.split(/[\s,]+/).map(Number);
+          if ([r, g, b].some((v) => Number.isNaN(v) || v < 0 || v > 255)) { await reply('💻 Usa: `!rgbhex 255 85 0`'); continue; }
+          const hex = '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+          await reply(`\`${hex}\``);
+        } else if (command === 'hexrgb') {
+          const h = (args[0] || '').replace('#', '').trim();
+          if (!/^[0-9a-f]{6}$/i.test(h)) { await reply('💻 Usa: `!hexrgb #FF5500`'); continue; }
+          await reply(`\`rgb(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)})\``);
+        } else if (command === 'rem') {
+          const px = Number(args[0]), base = Number(args[1] || 16);
+          if (Number.isNaN(px) || !base) { await reply('💻 Usa: `!rem 24 [16]`'); continue; }
+          await reply(`*${(px / base).toFixed(4).replace(/\.?0+$/, '')}rem*`);
+        } else if (command === 'px') {
+          const rem = Number(args[0]), base = Number(args[1] || 16);
+          if (Number.isNaN(rem) || !base) { await reply('💻 Usa: `!px 1.5 [16]`'); continue; }
+          await reply(`*${Math.round(rem * base)}px*`);
+        } else if (command === 'aspect') {
+          const w = Number(args[0]), h = Number(args[1]);
+          if (!w || !h) { await reply('💻 Usa: `!aspect 1920 1080`'); continue; }
+          const gcd = (a, b) => (b === 0 ? a : gcd(b, a % b));
+          const d = gcd(Math.abs(w), Math.abs(h));
+          await reply(`*${w / d}:${h / d}*`);
+        } else if (command === 'regla3') {
+          const [a, b, c] = args.map(Number);
+          if ([a, b, c].some((n) => Number.isNaN(n) || a === 0)) { await reply('💻 Usa: `!regla3 100 25 200` (si 100→25, 200→?)'); continue; }
+          await reply(`*${((b * c) / a).toFixed(4).replace(/\.?0+$/, '')}*`);
+        } else if (command === 'lerp') {
+          const [a, b, t] = args.map(Number);
+          if ([a, b, t].some(Number.isNaN)) { await reply('💻 Usa: `!lerp 0 100 0.25`'); continue; }
+          await reply(`*${a + (b - a) * t}*`);
+        } else if (command === 'clamp') {
+          const [v, min, max] = args.map(Number);
+          if ([v, min, max].some(Number.isNaN) || min > max) { await reply('💻 Usa: `!clamp 150 0 100`'); continue; }
+          await reply(`*${Math.min(max, Math.max(min, v))}*`);
+        } else if (command === 'maprange') {
+          const [v, inMin, inMax, outMin, outMax] = args.map(Number);
+          if ([v, inMin, inMax, outMin, outMax].some(Number.isNaN) || inMax === inMin) { await reply('💻 Usa: `!maprange 50 0 100 0 1`'); continue; }
+          await reply(`*${outMin + ((v - inMin) * (outMax - outMin)) / (inMax - inMin)}*`);
+        } else if (command === 'gcd') {
+          const [a, b] = args.map(Number);
+          if ([a, b].some(Number.isNaN)) { await reply('💻 Usa: `!gcd 48 18`'); continue; }
+          const f = (x, y) => (y === 0 ? Math.abs(x) : f(y, x % y));
+          await reply(`*${f(a, b)}*`);
+        } else if (command === 'mcm') {
+          const [a, b] = args.map(Number);
+          if ([a, b].some((n) => Number.isNaN(n) || n === 0)) { await reply('💻 Usa: `!mcm 12 18`'); continue; }
+          const gcd = (x, y) => (y === 0 ? Math.abs(x) : gcd(y, x % y));
+          await reply(`*${Math.abs(a * b) / gcd(a, b)}*`);
+        } else if (command === 'primo') {
+          const n = Number(args[0]);
+          if (!Number.isInteger(n) || n < 2) { await reply('💻 Usa: `!primo 17`'); continue; }
+          let esP = true;
+          for (let i = 2; i * i <= n; i++) if (n % i === 0) { esP = false; break; }
+          await reply(esP ? `✅ *${n}* es primo.` : `❌ *${n}* no es primo.`);
+        } else if (command === 'factorial') {
+          const n = Number(args[0]);
+          if (!Number.isInteger(n) || n < 0 || n > 170) { await reply('💻 Usa: `!factorial 6` (0-170)'); continue; }
+          let r = 1;
+          for (let i = 2; i <= n; i++) r *= i;
+          await reply(`*${r}*`);
+        } else if (command === 'fib') {
+          const n = Number(args[0]);
+          if (!Number.isInteger(n) || n < 1 || n > 30) { await reply('💻 Usa: `!fib 10` (1-30)'); continue; }
+          const seq = [0, 1];
+          while (seq.length < n) seq.push(seq[seq.length - 1] + seq[seq.length - 2]);
+          await reply('`' + seq.slice(0, n).join(', ') + '`');
+        } else if (command === 'promedio') {
+          const nums = q.trim().split(/[\s,]+/).map(Number).filter((x) => !Number.isNaN(x));
+          if (!nums.length) { await reply('💻 Usa: `!promedio 10 20 30`'); continue; }
+          const sum = nums.reduce((acc, v) => acc + v, 0);
+          await reply(`*Promedio:* ${(sum / nums.length).toFixed(4).replace(/\.?0+$/, '')} (Suma: ${sum}, N: ${nums.length})`);
+        } else if (command === 'minmax') {
+          const nums = q.trim().split(/[\s,]+/).map(Number).filter((x) => !Number.isNaN(x));
+          if (!nums.length) { await reply('💻 Usa: `!minmax 5 12 1 99`'); continue; }
+          await reply(`*Min:* ${Math.min(...nums)} | *Max:* ${Math.max(...nums)}`);
+        } else if (command === 'dedup') {
+          const items = q.trim().split(/[\s,]+/).filter(Boolean);
+          if (!items.length) { await reply('💻 Usa: `!dedup a b a c b`'); continue; }
+          await reply('`' + [...new Set(items)].join(' ') + '`');
+        } else if (command === 'sortnum') {
+          const nums = q.trim().split(/[\s,]+/).map(Number).filter((x) => !Number.isNaN(x)).sort((a, b) => a - b);
+          if (!nums.length) { await reply('💻 Usa: `!sortnum 50 3 100 12`'); continue; }
+          await reply('`' + nums.join(', ') + '`');
+        } else if (command === 'esc') {
+          const t = q || obtenerTextoCitado(contenido);
+          if (!t) { await reply('💻 Usa: `!esc <texto con "comillas">`'); continue; }
+          await reply('`' + t.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '`');
+        } else if (command === 'unesc') {
+          const t = q || obtenerTextoCitado(contenido);
+          if (!t) { await reply('💻 Usa: `!unesc <texto escapado>`'); continue; }
+          await reply(t.replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\'));
+        } else if (command === 'qs') {
+          const u = (args[0] || '').trim();
+          try {
+            const params = [...new URL(u).searchParams.entries()];
+            await reply(params.length ? params.map(([k, v]) => `• \`${k}\`: \`${v}\``).join('\n') : 'Sin query params.');
+          } catch { await reply('❌ URL inválida. Ej: `!qs https://site.com?a=1&b=2`'); }
+        } else if (command === 'b64url') {
+          const t = q || obtenerTextoCitado(contenido);
+          if (!t) { await reply('💻 Usa: `!b64url <texto>`'); continue; }
+          await reply('`' + Buffer.from(t, 'utf8').toString('base64url') + '`');
+        } else if (command === 'deb64url') {
+          const t = (q || obtenerTextoCitado(contenido)).trim();
+          if (!t) { await reply('💻 Usa: `!deb64url <token>`'); continue; }
+          await reply(Buffer.from(t, 'base64url').toString('utf8'));
+        } else if (command === 'nanoid') {
+          const len = Math.min(64, Math.max(4, Number(args[0]) || 21));
+          const { randomBytes } = require('node:crypto');
+          const abc = 'useandom-26T198340PWKQpxlmHGISYRZbfothj7k9yNPiJe';
+          const bytes = randomBytes(len);
+          let out = '';
+          for (let i = 0; i < len; i++) out += abc[bytes[i] & 63];
+          await reply('`' + out + '`');
+        } else if (command === 'cronexp') {
+          const exp = q.trim().split(/\s+/);
+          if (exp.length !== 5) { await reply('💻 Usa: `!cronexp */5 * * * *` (5 campos)'); continue; }
+          const [min, hr, dom, mon, dow] = exp;
+          await reply(`🕒 *Cron:* \`${exp.join(' ')}\`\n• Min: \`${min}\` | Hora: \`${hr}\` | Día mes: \`${dom}\` | Mes: \`${mon}\` | Día sem: \`${dow}\``);
+        } else if (command === 'httpcode') {
+          const code = String(args[0] || '').trim();
+          const map = { 200:'OK', 201:'Created', 204:'No Content', 301:'Moved Permanently', 302:'Found', 400:'Bad Request', 401:'Unauthorized', 403:'Forbidden', 404:'Not Found', 409:'Conflict', 422:'Unprocessable Entity', 429:'Too Many Requests', 500:'Internal Server Error', 502:'Bad Gateway', 503:'Service Unavailable', 504:'Gateway Timeout' };
+          await reply(map[code] ? `*${code}* — ${map[code]}` : '❌ Código HTTP no listado. Ej: `!httpcode 404`');
+        } else if (command === 'status') {
+          const u = (args[0] || '').trim();
+          if (!/^https?:\/\//i.test(u)) { await reply('💻 Usa: `!status https://api.ejemplo.com`'); continue; }
+          const t0 = Date.now();
+          try {
+            const r = await fetch(u, { signal: AbortSignal.timeout(8000) });
+            await reply(`🌐 *${u}*\n• Código: *${r.status}* (${r.statusText})\n• Latencia: *${Date.now() - t0} ms*`);
+          } catch (e) { await reply(`❌ Falló: ${e.message}`); }
+        } else if (command === 'semver') {
+          const m = String(args[0] || '').trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/i);
+          if (!m) { await reply('💻 Usa: `!semver v1.2.3-beta.1`'); continue; }
+          await reply(`• Major: *${m[1]}*\n• Minor: *${m[2]}*\n• Patch: *${m[3]}*\n• Pre-release: *${m[4] || 'ninguno'}*`);
+        } else if (command === 'chmod') {
+          const oct = (args[0] || '').trim();
+          if (!/^[0-7]{3}$/.test(oct)) { await reply('💻 Usa: `!chmod 755`'); continue; }
+          const p = (d) => `${d & 4 ? 'r' : '-'}${d & 2 ? 'w' : '-'}${d & 1 ? 'x' : '-'}`;
+          await reply(`\`${oct}\` → \`-${p(+oct[0])}${p(+oct[1])}${p(+oct[2])}\``);
+        }
+        else if (command === 'dog') {
           const res = await fetch('https://dog.ceo/api/breeds/image/random');
           const json = await res.json();
           await sock.sendMessage(from, {
@@ -3882,8 +4150,56 @@ if (command === 'setmenu' || command === 'resetmenu') {
           },
           { quoted: msg }
         );
-      }
+      
+      } else if (command === 'crear-comando') {
+                if (!esOwner) {
+                  await reply('❌ Solo el dueño del bot puede crear comandos dinámicos.');
+                  continue;
+                }
 
+                const partes = q.trim().split(/\s+/);
+                const nombreCmd = (partes.shift() || '').toLowerCase().replace(/^!/, '');
+                const codigoCrudo = partes.join(' ').trim();
+
+                if (!nombreCmd || !codigoCrudo) {
+                  await reply('⚡ Usa: `!crear-comando <nombre> <1 a 5 sentencias separadas por ;>`\nEj: `!crear-comando saludo await reply("¡Hola!"); await sock.sendMessage(from, { text: "Todo listo ⚡" })`');
+                  continue;
+                }
+
+                const sentencias = codigoCrudo
+                  .split(';')
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+
+                if (sentencias.length < 1 || sentencias.length > 5) {
+                  await reply(`❌ Solo se permiten entre *1 y 5* funciones/sentencias separadas por \`;\` (recibí ${sentencias.length}).`);
+                  continue;
+                }
+
+                const codigoFinal = sentencias.join('; ');
+                const docCustom = leerDoc('comandos_custom', {});
+                docCustom[botId] = docCustom[botId] || {};
+                docCustom[botId][nombreCmd] = {
+                  codigo: codigoFinal,
+                  creadoEn: Date.now()
+                };
+                guardarDoc('comandos_custom', docCustom);
+
+                await reply(`✅ Comando \`!${nombreCmd}\` creado (${sentencias.length}/5 sentencias) y agregado al menú.`);
+              
+              } else if ((leerDoc('comandos_custom', {})[botId] || {})[command]) {
+                const itemCmd = leerDoc('comandos_custom', {})[botId][command];
+                try {
+                  const fnDinamica = new Function(
+                    'sock', 'msg', 'from', 'reply', 'args', 'q', 'contenido', 'esOwner', 'botId',
+                    `return (async () => { ${itemCmd.codigo} })();`
+                  );
+                  await fnDinamica(sock, msg, from, reply, args, q, contenido, esOwner, botId);
+                } catch (e) {
+                  console.error(`[custom:${command}]:`, e);
+                  await reply(`❌ Error al ejecutar \`!${command}\`: ${e.message}`);
+                }
+              }
       else if(command === "reiniciar")
       {
         let ahora = Date.now()
@@ -3926,6 +4242,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
 (async () => {
   await conectarMongo();
   await cargarDoc('datos', {});
+  await cargarDoc('comandos_custom', {});
   await cargarDoc('tratos', { tratos: {} });
   await cargarDoc('numero', { number: '' });
   await cargarDoc('listc', { list: '' });
