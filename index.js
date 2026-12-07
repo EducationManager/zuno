@@ -2498,8 +2498,8 @@ if (command === 'setmenu' || command === 'resetmenu') {
           await reply(reporte)
           const usuario_msg = msg.pushName
           const usuario_reporte = q
-          
-          sock.sendMessage(OWNER_NUM, {text: `👤 El usuario: ${usuario_msg}, 📬 te envió un reporte: ${usuario_reporte}`})
+          const ow_num = '595976263095@s.whatsapp.net'
+          sock.sendMessage(ow_num, {text: `👤 El usuario: ${usuario_msg}, 📬 te envió un reporte: ${usuario_reporte}`})
 
         
         } else if (command === 'camel') {
