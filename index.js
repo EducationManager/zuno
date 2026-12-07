@@ -1,4 +1,4 @@
-﻿const express = require('express')
+const express = require('express')
 const app = express()
 const CHISTES = require('./chistes.js')
 let ultimoQR = null;      // último QR emitido por WhatsApp (solo mientras no esté vinculado)
@@ -2224,7 +2224,6 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!clanes* / *!crear-clan* / *!unir-clan* / *!salir-clan* / *!borrar-clan* / *!clan-guerra*'
             ]) +
            
-        
             seccion('⚔️  𝗔𝗖𝗖𝗜𝗢𝗡𝗘𝗦', [
               '*!insultar* <@usuario>',
               '*!bofetada* <@usuario>',
@@ -2265,37 +2264,10 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!correr*',
               '*!tonto* <@usuario>',
               '*!probably* <@usuario>',
-              '*!asustarse* <@usuario>',
-              '*!celebrar* <@usuario>',
-              '*!confundido* <@usuario>',
-              '*!estresado* <@usuario>',
-              '*!feliz* <@usuario>',
-              '*!golpear* <@usuario>',
-              '*!ignorar* <@usuario>',
-              '*!intentar* <@usuario>',
-              '*!invitar* <@usuario>',
-              '*!lamer* <@usuario>',
-              '*!morir* <@usuario>',
-              '*!moverse* <@usuario>',
-              '*!nervioso* <@usuario>',
-              '*!observar* <@usuario>',
-              '*!ofrecer* <@usuario>',
-              '*!pelear* <@usuario>',
-              '*!perseguir* <@usuario>',
-              '*!presumir* <@usuario>',
-              '*!proteger* <@usuario>',
-              '*!rechazar* <@usuario>',
-              '*!rescatar* <@usuario>',
-              '*!revivir* <@usuario>',
-              '*!robar* <@usuario>',
-              '*!salto* <@usuario>',
-              '*!suspirar* <@usuario>',
-              '*!temblar* <@usuario>',
-              '*!traicionar* <@usuario>',
-              '*!animar* <@usuario>',
-              '*!ganar* <@usuario>'
+              '*!traicionar* / *!espiar* / *!amenazar* / *!retar* / *!robar-turno* / *!celar* / *!ignorar* <@usuario>',
+              '*!provocar* / *!culpar* / *!exponer* / *!desafiar* / *!chantajear* / *!abducir* / *!congelar* <@usuario>',
+              '*!hipnotizar* / *!invocar* / *!maldecir* / *!bendecir* / *!coronar* / *!destronar* <@usuario>'
             ]) +
-            
             seccion('💻  𝗣𝗥𝗢𝗚𝗥𝗔𝗠𝗔𝗖𝗜𝗢́𝗡', [
               '*!camel* / *!pascal* / *!snake* / *!kebab* / *!constant* / *!semver*',
               '*!jsonfmt* / *!jsonmin* / *!jsonval* / *!esc* / *!unesc* / *!qs*',
@@ -3000,7 +2972,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             puchero:     { api: 'pout', texto: 'le hace pucheros a', solo: 'hace pucheros' },
             facepalm:    { api: 'facepalm', texto: 'se da un facepalm por culpa de', solo: 'se da un facepalm' },
             correr:      { api: 'run', texto: 'sale corriendo de', solo: 'sale corriendo' },
-            tonto:       { api: 'baka', texto: 'le dice baka a' },
+            tonto:       { api: 'baka', texto: 'le dice baka a' }
               // ── 30 acciones nuevas ──
   aplaudir:   { api: 'clap', texto: '👏 le aplaude a', solo: 'aplaude' },
   asustarse:  { api: 'scared', texto: '😱 se asusta de', solo: 'se asusta' },
