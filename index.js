@@ -1,4 +1,4 @@
-const express = require('express')
+﻿const express = require('express')
 const app = express()
 const CHISTES = require('./chistes.js')
 let ultimoQR = null;      // último QR emitido por WhatsApp (solo mientras no esté vinculado)
@@ -2946,7 +2946,9 @@ if (command === 'setmenu' || command === 'resetmenu') {
             for (const f of tmpFiles) {
               try { fs.rmSync(f, { force: true }); } catch {}
             }
-          }
+          
+         
+          
         }                                            }
 
         else if (command === 'imagen' || command === 'image')
