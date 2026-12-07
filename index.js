@@ -1221,7 +1221,44 @@ async function comandoSaudio({ sock, msg, from, reply }) {
   }
 
 }
+const TIEMPO_MUERTE_CLAN_MS = 24 * 60 * 60 * 1000;
 
+function jidClanBase(jid = '') {
+  return String(jid).split('@')[0].split(':')[0].replace(/\D/g, '');
+}
+
+function getDbClanes() {
+  const db = leerDoc('clanes_data', { clanes: {}, muertosClan: {} });
+  if (!db.clanes || typeof db.clanes !== 'object') db.clanes = {};
+  if (!db.muertosClan || typeof db.muertosClan !== 'object') db.muertosClan = {};
+  return db;
+}
+
+function guardarDbClanes(db) {
+  guardarDoc('clanes_data', db);
+}
+
+function tiempoMuertoClan(db, userJid) {
+  const key = jidClanBase(userJid);
+  if (!key) return 0;
+  const exp = db.muertosClan[key];
+  if (!exp) return 0;
+  const restante = exp - Date.now();
+  if (restante <= 0) {
+    delete db.muertosClan[key];
+    guardarDbClanes(db);
+    return 0;
+  }
+  return restante;
+}
+
+function formatearDuracionClan(ms) {
+  const totalSeg = Math.ceil(ms / 1000);
+  const h = Math.floor(totalSeg / 3600);
+  const m = Math.floor((totalSeg % 3600) / 60);
+  const s = totalSeg % 60;
+  return `${h}h ${m}m ${s}s`;
+}
 
 // ── Inicio del bot ───────────────────────────────────────────────────────────
 async function leonBotStart(opts = {}) {
@@ -1511,6 +1548,13 @@ if (command === 'setmenu' || command === 'resetmenu') {
         // Compuerta: si está apagado (global o este bot) ignora todo lo demás
         const ajustes = getAjustes(botId);
         if (ajustes.globalOff || !ajustes.activo) continue;
+        const autorMsgJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
+        const dbClanesCheck = getDbClanes();
+        const restMuerteClan = tiempoMuertoClan(dbClanesCheck, autorMsgJid);
+        if (restMuerteClan > 0 && !['clanes', 'ping', 'menu'].includes(command)) {
+          await reply(`💀 Estás muerto por perder una guerra de clanes. Revives en *${formatearDuracionClan(restMuerteClan)}*.`);
+          continue;
+        }
 
         // Extras: economía, tienda, ahorcado, antilink, noticias, tts, recordatorios
         if (await extras.comando({ sock, msg, from, command, args, q, reply, contenido, esOwner, esOwnerGlobal, botId })) continue;
@@ -1623,6 +1667,235 @@ if (command === 'setmenu' || command === 'resetmenu') {
           await reply('⏳ Girando ruleta ⏳');
           await reply(`⚡ GAMES ⚡\n\nLa ruleta cayó en el número: *${randomNumber}*`);
 
+        
+        } else if (command === 'crear-clan') {
+          const nombreClan = q.trim();
+          if (!nombreClan) {
+            await reply('🛡️ Usa: `!crear-clan <nombre del clan>`');
+            continue;
+          }
+          if (nombreClan.length > 30) {
+            await reply('❌ El nombre del clan no puede pasar de 30 caracteres.');
+            continue;
+          }
+
+          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
+          const autorKey = jidClanBase(autorJid);
+          const db = getDbClanes();
+
+          const yaEnClan = Object.values(db.clanes).some((c) =>
+            (c.miembros || []).some((m) => jidClanBase(m) === autorKey)
+          );
+          if (yaEnClan) {
+            await reply('❌ Ya perteneces a un clan. Usa `!salir-clan` primero.');
+            continue;
+          }
+
+          const clanId = nombreClan.toLowerCase().replace(/\s+/g, '-');
+          if (db.clanes[clanId]) {
+            await reply(`❌ Ya existe un clan llamado *${db.clanes[clanId].nombre}*.`);
+            continue;
+          }
+
+          db.clanes[clanId] = {
+            id: clanId,
+            nombre: nombreClan,
+            lider: autorJid,
+            miembros: [autorJid],
+            victorias: 0,
+            derrotas: 0
+          };
+          guardarDbClanes(db);
+
+          await sock.sendMessage(from, {
+            text:
+              `🛡️ *¡CLAN CREADO!*\n\n` +
+              `• *Nombre:* ${nombreClan}\n` +
+              `• *Líder:* @${autorKey}\n` +
+              `• *Miembros:* 1`,
+            mentions: [autorJid]
+          }, { quoted: msg });
+
+        } else if (command === 'unir-clan') {
+          const nombreBuscado = q.trim().toLowerCase();
+          if (!nombreBuscado) {
+            await reply('🛡️ Usa: `!unir-clan <nombre del clan>`');
+            continue;
+          }
+
+          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
+          const autorKey = jidClanBase(autorJid);
+          const db = getDbClanes();
+
+          const muertoMs = tiempoMuertoClan(db, autorJid);
+          if (muertoMs > 0) {
+            await reply(`💀 Estás muerto por perder una guerra de clanes. Revives en *${formatearDuracionClan(muertoMs)}*.`);
+            continue;
+          }
+
+          const yaEnClan = Object.values(db.clanes).some((c) =>
+            (c.miembros || []).some((m) => jidClanBase(m) === autorKey)
+          );
+          if (yaEnClan) {
+            await reply('❌ Ya estás en un clan. Usa `!salir-clan` primero.');
+            continue;
+          }
+
+          const clan = Object.values(db.clanes).find(
+            (c) => c.id === nombreBuscado.replace(/\s+/g, '-') || c.nombre.toLowerCase() === nombreBuscado
+          );
+          if (!clan) {
+            await reply('❌ No encontré ese clan. Usa `!clanes` para ver los disponibles.');
+            continue;
+          }
+
+          clan.miembros.push(autorJid);
+          guardarDbClanes(db);
+
+          await sock.sendMessage(from, {
+            text: `🛡️ @${autorKey} se ha unido al clan *${clan.nombre}*!`,
+            mentions: [autorJid]
+          }, { quoted: msg });
+
+        } else if (command === 'clanes') {
+          const db = getDbClanes();
+          const lista = Object.values(db.clanes);
+          if (!lista.length) {
+            await reply('🛡️ No hay clanes creados aún. Crea uno con `!crear-clan <nombre>`.');
+            continue;
+          }
+
+          const filtro = q.trim().toLowerCase();
+          const filtrados = filtro
+            ? lista.filter((c) => c.nombre.toLowerCase().includes(filtro) || c.id.includes(filtro))
+            : lista;
+
+          if (!filtrados.length) {
+            await reply(`❌ No encontré clanes que coincidan con *${q.trim()}*.`);
+            continue;
+          }
+
+          const textoClanes = filtrados
+            .map((c, idx) =>
+              `*${idx + 1}. ${c.nombre}*\n` +
+              `   👑 Líder: @${jidClanBase(c.lider)}\n` +
+              `   👥 Miembros: ${c.miembros.length} | 🏆 ${c.victorias}V - 💀 ${c.derrotas}D`
+            )
+            .join('\n\n');
+
+          const menciones = filtrados.map((c) => c.lider).filter(Boolean);
+          await sock.sendMessage(from, {
+            text: `🛡️ *LISTA DE CLANES*\n\n${textoClanes}`,
+            mentions: menciones
+          }, { quoted: msg });
+
+        } else if (command === 'salir-clan') {
+          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
+          const autorKey = jidClanBase(autorJid);
+          const db = getDbClanes();
+
+          const clan = Object.values(db.clanes).find((c) =>
+            (c.miembros || []).some((m) => jidClanBase(m) === autorKey)
+          );
+          if (!clan) {
+            await reply('❌ No estás en ningún clan.');
+            continue;
+          }
+
+          if (jidClanBase(clan.lider) === autorKey) {
+            await reply('❌ Eres el líder del clan. Usa `!borrar-clan` para eliminarlo.');
+            continue;
+          }
+
+          clan.miembros = clan.miembros.filter((m) => jidClanBase(m) !== autorKey);
+          guardarDbClanes(db);
+          await reply(`🚪 Saliste del clan *${clan.nombre}*.`);
+
+        } else if (command === 'borrar-clan') {
+          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
+          const autorKey = jidClanBase(autorJid);
+          const db = getDbClanes();
+
+          const clan = Object.values(db.clanes).find((c) => jidClanBase(c.lider) === autorKey);
+          if (!clan) {
+            await reply('❌ No eres líder de ningún clan para borrarlo.');
+            continue;
+          }
+
+          const nombreBorrado = clan.nombre;
+          delete db.clanes[clan.id];
+          guardarDbClanes(db);
+          await reply(`🗑️ El clan *${nombreBorrado}* ha sido eliminado.`);
+
+        } else if (command === 'clan-guerra') {
+          const nombreEnemigo = q.trim().toLowerCase();
+          if (!nombreEnemigo) {
+            await reply('⚔️ Usa: `!clan-guerra <nombre del clan enemigo>`');
+            continue;
+          }
+
+          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
+          const autorKey = jidClanBase(autorJid);
+          const db = getDbClanes();
+
+          const miClan = Object.values(db.clanes).find((c) =>
+            (c.miembros || []).some((m) => jidClanBase(m) === autorKey)
+          );
+          if (!miClan) {
+            await reply('❌ Debes pertenecer a un clan para iniciar una guerra.');
+            continue;
+          }
+
+          if (jidClanBase(miClan.lider) !== autorKey) {
+            await reply('❌ Solo el líder de tu clan puede declarar guerra.');
+            continue;
+          }
+
+          const clanEnemigo = Object.values(db.clanes).find(
+            (c) => c.id === nombreEnemigo.replace(/\s+/g, '-') || c.nombre.toLowerCase() === nombreEnemigo
+          );
+          if (!clanEnemigo) {
+            await reply('❌ No existe ese clan enemigo.');
+            continue;
+          }
+
+          if (clanEnemigo.id === miClan.id) {
+            await reply('❌ No puedes declarar guerra a tu propio clan.');
+            continue;
+          }
+
+          const fuerzaMia = (miClan.miembros?.length || 1) + Math.random() * 5;
+          const fuerzaEnemiga = (clanEnemigo.miembros?.length || 1) + Math.random() * 5;
+
+          const ganoMio = fuerzaMia >= fuerzaEnemiga;
+          const ganador = ganoMio ? miClan : clanEnemigo;
+          const perdedor = ganoMio ? clanEnemigo : miClan;
+
+          ganador.victorias = (ganador.victorias || 0) + 1;
+          perdedor.derrotas = (perdedor.derrotas || 0) + 1;
+
+          const expMuerte = Date.now() + TIEMPO_MUERTE_CLAN_MS;
+          const muertosJids = [];
+          for (const miembro of perdedor.miembros || []) {
+            const k = jidClanBase(miembro);
+            if (k) {
+              db.muertosClan[k] = expMuerte;
+              muertosJids.push(miembro);
+            }
+          }
+
+          guardarDbClanes(db);
+
+          const tagsMuertos = muertosJids.map((j) => `@${jidClanBase(j)}`).join(', ') || 'Ninguno';
+          await sock.sendMessage(from, {
+            text:
+              `⚔️ *RESULTADO DE GUERRA DE CLANES* ⚔️\n\n` +
+              `🏆 *Ganador:* ${ganador.nombre}\n` +
+              `💀 *Perdedor:* ${perdedor.nombre}\n\n` +
+              `☠️ Los miembros de *${perdedor.nombre}* han muerto y revivirán en *24 horas*:\n` +
+              `${tagsMuertos}`,
+            mentions: muertosJids
+          }, { quoted: msg });
         } else if (command === 'gsearch') {
           const query = (q || obtenerTextoCitado(contenido)).trim();
           if (!query) {
@@ -1942,7 +2215,8 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!impostor* <1|2>',
               '*!que-hacer*',
               '*!elegir* <op1 | op2 | op3>',
-              '*!duelo* <@usuario> [apuesta] / *!comprarbotiquin* / *!armas* / *!equipar* / *!equipo*'
+              '*!duelo* <@usuario> [apuesta] / *!comprarbotiquin* / *!armas* / *!equipar* / *!equipo*',
+              '*!clanes* / *!crear-clan* / *!unir-clan* / *!salir-clan* / *!borrar-clan* / *!clan-guerra*'
             ]) +
             seccion('⚔️  𝗔𝗖𝗖𝗜𝗢𝗡𝗘𝗦', [
               '*!insultar* <@usuario>',
@@ -2149,7 +2423,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             seccion('📈  𝗖𝗢𝗠𝗔𝗡𝗗𝗢𝗦 𝗘𝗫𝗧𝗥𝗔 (56–75 · FINANZAS Y DATOS)', [
               '*!dolar* / *!cripto* [moneda] / *!convertir* <monto> <DE> <A>',
               '*!letra* <Artista - Canción> / *!spotify* <canción>',
-              '*!pelicula* / *!serie* / *!anime* / *!manga* <nombre>',
+              
               '*!juego* / *!steam* <juego>',
               '*!feriados* [PAÍS] / *!sismos* / *!nasa*',
               '*!receta* <plato> / *!libro* <título> / *!pais* <país>',
