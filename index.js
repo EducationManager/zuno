@@ -2190,7 +2190,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
         } else if (command === 'menu') {
           const nombre = msg.pushName || 'Sin Nombre';
           const ler = leerDoc('listc', { list: '' });
-          const linea = '▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬';
+          const linea = '▬▬▬▬▬▬▬▬▬▬▬▬▬▬';
           const seccion = (titulo, cmds) =>
             `${linea}\n${titulo}\n${linea}\n\n` + cmds.map((c) => `  ◈ ${c}`).join('\n') + '\n\n';
 
