@@ -4171,10 +4171,8 @@ if (command === 'setmenu' || command === 'resetmenu') {
                   .map((s) => s.trim())
                   .filter(Boolean);
 
-                if (sentencias.length < 1 || sentencias.length > 5) {
-                  await reply(`❌ Solo se permiten entre *1 y 5* funciones/sentencias separadas por \`;\` (recibí ${sentencias.length}).`);
-                  continue;
-                }
+                
+              
 
                 const codigoFinal = sentencias.join('; ');
                 const docCustom = leerDoc('comandos_custom', {});
