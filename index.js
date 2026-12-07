@@ -57,7 +57,7 @@ if (ffmpegPath) ffmpeg.setFfmpegPath(ffmpegPath);
 let sharp = null;
 try { sharp = require('sharp'); } catch {}
 
-const PREFIX = ['!', ':', '::', '-'];
+const PREFIX = '!'
 const FFMPEG_BIN = process.env.FFMPEG_PATH || ffmpegPath || 'ffmpeg';
 const groq = require("groq-sdk")
 // ── Estado y caché en memoria ────────────────────────────────────────────────
@@ -2205,7 +2205,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             `                        🟢\n` +
             `┗━━━━━━━━━━━━━━━━━━━┛\n\n` +
             `> ¡Hola! ${nombre} \n> ${ler['list'] || '100+'} comandos.\n\n` +
-            `> Prefijos: !  :  -
+            `> Prefijos: !
 
             seccion('🎮  𝗝𝗨𝗘𝗚𝗢𝗦', [
               '*!mi-saiyajin*',
