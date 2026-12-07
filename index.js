@@ -2972,7 +2972,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             puchero:     { api: 'pout', texto: 'le hace pucheros a', solo: 'hace pucheros' },
             facepalm:    { api: 'facepalm', texto: 'se da un facepalm por culpa de', solo: 'se da un facepalm' },
             correr:      { api: 'run', texto: 'sale corriendo de', solo: 'sale corriendo' },
-            tonto:       { api: 'baka', texto: 'le dice baka a' }
+            tonto:       { api: 'baka', texto: 'le dice baka a' },
               // ── 30 acciones nuevas ──
   aplaudir:   { api: 'clap', texto: '👏 le aplaude a', solo: 'aplaude' },
   asustarse:  { api: 'scared', texto: '😱 se asusta de', solo: 'se asusta' },
