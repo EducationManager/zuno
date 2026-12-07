@@ -2460,7 +2460,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             seccion('🎉  𝗖𝗢𝗠𝗔𝗡𝗗𝗢𝗦 𝗘𝗫𝗧𝗥𝗔 (91–100 · SOCIAL Y JUEGOS)', [
               '*!afk* [motivo] / *!cumple* <DD-MM> / *!cumples*',
               '*!topmensajes* / *!rep* @user / *!pareja* / *!top* [tema]',
-              '*!verdad* / *!reto* / *!sugerencia* <idea>'
+              '*!verdad* / *!reto* / *!sugerencia* <idea> / *!reporte* <tu-queja>'
             ]);
 
           const mm = leerDoc('menumedia', {})[botId];
