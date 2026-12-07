@@ -2204,8 +2204,8 @@ if (command === 'setmenu' || command === 'resetmenu') {
             `      ${esSub ? (subbot_name || bot_name) : bot_name}\n` +
             `                        🟢\n` +
             `┗━━━━━━━━━━━━━━━━━━━┛\n\n` +
-            `> ¡Hola! ${nombre} \n> ${ler['list'] || '100+'} comandos.\n\n` +
-            `> Prefijo: !` +
+            `> ¡Hola! ${nombre} \n> ${ler['list'] || '100+'} comandos.\n` +
+            `> Prefijo: !\n\n` +
 
             seccion('🎮  𝗝𝗨𝗘𝗚𝗢𝗦', [
               '*!mi-saiyajin*',
