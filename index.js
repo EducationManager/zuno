@@ -1,4 +1,4 @@
-const express = require('express')
+﻿const express = require('express')
 const app = express()
 const CHISTES = require('./chistes.js')
 let ultimoQR = null;      // último QR emitido por WhatsApp (solo mientras no esté vinculado)
@@ -2483,6 +2483,23 @@ if (command === 'setmenu' || command === 'resetmenu') {
             console.error('[menu media]:', e.message);
             await sock.sendMessage(from, { text: encabezado });
           }
+        } else if(command === "reporte")
+        {
+          if (!q) {
+            await reply("❌ Uso: !reporte <tu mensaje>");
+            continue
+          }
+          if(q.length > 5000)
+          {
+            await reply("❌ Tu Reporte no puede superar los 5000 caracteres.")
+            continue
+          }
+          const reporte = `📬 Reportado!\nTu reporte será enviado a los OWNERS del bot ${bot_name}.`
+          await reply(reporte)
+          const usuario_msg = msg.pushName
+          const usuario_reporte = q
+          
+          sock.sendMessage(OWNER_NUM, {text: `👤 El usuario: ${usuario_msg}, 📬 te envió un reporte: ${usuario_reporte}`})
 
         
         } else if (command === 'camel') {
