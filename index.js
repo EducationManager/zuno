@@ -2224,6 +2224,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!clanes* / *!crear-clan* / *!unir-clan* / *!salir-clan* / *!borrar-clan* / *!clan-guerra*'
             ]) +
            
+        
             seccion('⚔️  𝗔𝗖𝗖𝗜𝗢𝗡𝗘𝗦', [
               '*!insultar* <@usuario>',
               '*!bofetada* <@usuario>',
@@ -2264,10 +2265,37 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!correr*',
               '*!tonto* <@usuario>',
               '*!probably* <@usuario>',
-              '*!traicionar* / *!espiar* / *!amenazar* / *!retar* / *!robar-turno* / *!celar* / *!ignorar* <@usuario>',
-              '*!provocar* / *!culpar* / *!exponer* / *!desafiar* / *!chantajear* / *!abducir* / *!congelar* <@usuario>',
-              '*!hipnotizar* / *!invocar* / *!maldecir* / *!bendecir* / *!coronar* / *!destronar* <@usuario>'
+              '*!asustarse* <@usuario>',
+              '*!celebrar* <@usuario>',
+              '*!confundido* <@usuario>',
+              '*!estresado* <@usuario>',
+              '*!feliz* <@usuario>',
+              '*!golpear* <@usuario>',
+              '*!ignorar* <@usuario>',
+              '*!intentar* <@usuario>',
+              '*!invitar* <@usuario>',
+              '*!lamer* <@usuario>',
+              '*!morir* <@usuario>',
+              '*!moverse* <@usuario>',
+              '*!nervioso* <@usuario>',
+              '*!observar* <@usuario>',
+              '*!ofrecer* <@usuario>',
+              '*!pelear* <@usuario>',
+              '*!perseguir* <@usuario>',
+              '*!presumir* <@usuario>',
+              '*!proteger* <@usuario>',
+              '*!rechazar* <@usuario>',
+              '*!rescatar* <@usuario>',
+              '*!revivir* <@usuario>',
+              '*!robar* <@usuario>',
+              '*!salto* <@usuario>',
+              '*!suspirar* <@usuario>',
+              '*!temblar* <@usuario>',
+              '*!traicionar* <@usuario>',
+              '*!animar* <@usuario>',
+              '*!ganar* <@usuario>'
             ]) +
+            
             seccion('💻  𝗣𝗥𝗢𝗚𝗥𝗔𝗠𝗔𝗖𝗜𝗢́𝗡', [
               '*!camel* / *!pascal* / *!snake* / *!kebab* / *!constant* / *!semver*',
               '*!jsonfmt* / *!jsonmin* / *!jsonval* / *!esc* / *!unesc* / *!qs*',
