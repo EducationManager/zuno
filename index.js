@@ -2788,12 +2788,10 @@ if (command === 'setmenu' || command === 'resetmenu') {
               continue;
             }
 
-            await reply(`⏳ \`Buscando y descargando MP3:\` *${consulta}*`);
-
             let urlObjetivo = /^https?:\/\//i.test(consulta) ? consulta : '';
             let tituloCancion = consulta;
 
-            // 1) Si no es una URL directa de YouTube, buscar en YouTube (innertube) o en oEmbed de Spotify
+            // 1) Resolver URL/búsqueda desde Spotify o YouTube
             if (!urlObjetivo || !/(?:youtube\.com\/(?:watch|shorts)|youtu\.be\/)/i.test(urlObjetivo)) {
               let textoBusqueda = consulta;
 
@@ -2833,23 +2831,34 @@ if (command === 'setmenu' || command === 'resetmenu') {
                 signal: AbortSignal.timeout(15000)
               });
 
+              if (!ytSearchRes.ok) {
+                throw new Error(`Error buscando en YouTube (${ytSearchRes.status})`);
+              }
+
               const rawSearch = await ytSearchRes.text();
               const ids = [...rawSearch.matchAll(/"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"/g)].map((m) => m[1]);
-              const videoId = ids.find((id) => Boolean(id));
+              const videoId = ids.find(Boolean);
 
               if (!videoId) {
                 throw new Error('No encontré resultados en YouTube para esa búsqueda.');
               }
 
-              const tituloMatch = rawSearch.match(/"title"\s*:\s*\{"runs"\s*:\s*\[\{"text"\s*:\s*"([^"]+)"/);
+              const tituloMatch = rawSearch.match(/"title"\s*:\s*\{"runs"\s*:\s*\[\{"text"\s*:\s*"((?:\\.|[^"\\])+)"\}/);
               if (tituloMatch?.[1]) {
-                tituloCancion = tituloMatch[1].replace(/\\u0026/g, '&');
+                try {
+                  tituloCancion = JSON.parse(`"${tituloMatch[1]}"`);
+                } catch {
+                  tituloCancion = tituloMatch[1].replace(/\\u0026/g, '&');
+                }
               }
               urlObjetivo = `https://www.youtube.com/watch?v=${videoId}`;
             }
 
-            // 2) Pedir descarga de audio a Cobalt (y respaldos configurados)
+            await reply(`⏳ *Descargando:* ${tituloCancion}`);
+
+            // 2) Pedir descarga de audio a Cobalt
             let audioUrlDescarga = '';
+            let ultimoErrorCobalt = '';
             const cobaltHosts = [
               process.env.COBALT_API_URL,
               'https://api.cobalt.tools/',
@@ -2893,17 +2902,25 @@ if (command === 'setmenu' || command === 'resetmenu') {
                       break;
                     }
                   }
+                  if (cJson.status === 'error') {
+                    ultimoErrorCobalt = cJson.error?.code || cJson.text || 'error en Cobalt';
+                  }
+                } else {
+                  ultimoErrorCobalt = `HTTP ${cRes.status}`;
                 }
               } catch (e) {
+                ultimoErrorCobalt = e.message;
                 console.error(`[${command} cobalt ${host}]:`, e.message);
               }
             }
 
             if (!audioUrlDescarga) {
-              throw new Error('Cobalt no devolvió enlace de audio (revisa COBALT_API_URL / COBALT_API_KEY si tu instancia lo requiere).');
+              throw new Error(
+                `Cobalt no devolvió audio (${ultimoErrorCobalt || 'revisa COBALT_API_URL / COBALT_API_KEY'}).`
+              );
             }
 
-            // 3) Descargar stream desde Cobalt y convertir a MP3 con ffmpeg
+            // 3) Descargar audio y normalizar/convertir a MP3 con ffmpeg
             const dlRes = await fetch(audioUrlDescarga, {
               headers: { 'User-Agent': UA_NAV },
               redirect: 'follow',
@@ -2913,7 +2930,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
             const rawBuffer = Buffer.from(await dlRes.arrayBuffer());
             if (!rawBuffer.length || rawBuffer.length < 1000) {
-              throw new Error('El archivo descargado está vacío.');
+              throw new Error('El archivo descargado está vacío o corrupto.');
             }
 
             const idTmp = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -2937,7 +2954,8 @@ if (command === 'setmenu' || command === 'resetmenu') {
             await sock.sendMessage(from, {
               audio: mp3Buffer,
               mimetype: 'audio/mpeg',
-              ptt: false
+              ptt: false,
+              fileName: `${tituloCancion.slice(0, 60).replace(/[\\/:*?"<>|]/g, '') || 'audio'}.mp3`
             }, { quoted: msg });
           } catch (e) {
             console.error(`[${command}]:`, e);
@@ -2947,175 +2965,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
               try { fs.rmSync(f, { force: true }); } catch {}
             }
           }
-        } else if (command === 'play' || command === 'spotify') {
-          const tmpFiles = [];
-          try {
-            const consulta = (q || obtenerTextoCitado(contenido)).trim();
-            if (!consulta) {
-              await reply(`🎵 Usa: \`!${command} <nombre de canción o URL de YouTube/Spotify>\``);
-              continue;
-            }
-
-            await reply(`⏳ \`Buscando y descargando MP3:\` *${consulta}*`);
-
-            let urlObjetivo = /^https?:\/\//i.test(consulta) ? consulta : '';
-            let tituloCancion = consulta;
-
-            // 1) Si no es una URL directa de YouTube, buscar en YouTube (innertube) o en oEmbed de Spotify
-            if (!urlObjetivo || !/(?:youtube\.com\/(?:watch|shorts)|youtu\.be\/)/i.test(urlObjetivo)) {
-              let textoBusqueda = consulta;
-
-              if (/open\.spotify\.com/i.test(urlObjetivo)) {
-                try {
-                  const spRes = await fetch(
-                    `https://open.spotify.com/oembed?url=${encodeURIComponent(urlObjetivo)}`,
-                    { headers: { 'User-Agent': UA_NAV }, signal: AbortSignal.timeout(10000) }
-                  );
-                  if (spRes.ok) {
-                    const spJson = await spRes.json();
-                    if (spJson?.title) {
-                      textoBusqueda = spJson.title;
-                      tituloCancion = spJson.title;
-                    }
-                  }
-                } catch {}
-              }
-
-              const ytSearchRes = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'User-Agent': UA_NAV
-                },
-                body: JSON.stringify({
-                  context: {
-                    client: {
-                      clientName: 'WEB',
-                      clientVersion: '2.20260101.00.00',
-                      hl: 'es',
-                      gl: 'PY'
-                    }
-                  },
-                  query: textoBusqueda
-                }),
-                signal: AbortSignal.timeout(15000)
-              });
-
-              const rawSearch = await ytSearchRes.text();
-              const ids = [...rawSearch.matchAll(/"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"/g)].map((m) => m[1]);
-              const videoId = ids.find((id) => Boolean(id));
-
-              if (!videoId) {
-                throw new Error('No encontré resultados en YouTube para esa búsqueda.');
-              }
-
-              const tituloMatch = rawSearch.match(/"title"\s*:\s*\{"runs"\s*:\s*\[\{"text"\s*:\s*"([^"]+)"/);
-              if (tituloMatch?.[1]) {
-                tituloCancion = tituloMatch[1].replace(/\\u0026/g, '&');
-              }
-              urlObjetivo = `https://www.youtube.com/watch?v=${videoId}`;
-            }
-
-            // 2) Pedir descarga de audio a Cobalt (y respaldos configurados)
-            let audioUrlDescarga = '';
-            const cobaltHosts = [
-              process.env.COBALT_API_URL,
-              'https://api.cobalt.tools/',
-              'https://cobalt.api.timelessnesses.me/'
-            ].filter(Boolean);
-
-            for (const host of cobaltHosts) {
-              try {
-                const baseHost = host.replace(/\/+$/, '');
-                const headers = {
-                  'Content-Type': 'application/json',
-                  'Accept': 'application/json',
-                  'User-Agent': UA_NAV
-                };
-                if (process.env.COBALT_API_KEY) {
-                  headers['Authorization'] = `Api-Key ${process.env.COBALT_API_KEY}`;
-                }
-
-                const cRes = await fetch(`${baseHost}/`, {
-                  method: 'POST',
-                  headers,
-                  body: JSON.stringify({
-                    url: urlObjetivo,
-                    downloadMode: 'audio',
-                    audioFormat: 'mp3',
-                    filenameStyle: 'basic'
-                  }),
-                  signal: AbortSignal.timeout(25000)
-                });
-
-                const cJson = await cRes.json().catch(() => null);
-                if (cRes.ok && cJson) {
-                  if ((cJson.status === 'tunnel' || cJson.status === 'redirect') && cJson.url) {
-                    audioUrlDescarga = cJson.url;
-                    break;
-                  }
-                  if (cJson.status === 'picker' && Array.isArray(cJson.picker)) {
-                    const itemAudio = cJson.picker.find((p) => p.type === 'audio') || cJson.picker[0];
-                    if (itemAudio?.url) {
-                      audioUrlDescarga = itemAudio.url;
-                      break;
-                    }
-                  }
-                }
-              } catch (e) {
-                console.error(`[${command} cobalt ${host}]:`, e.message);
-              }
-            }
-
-            if (!audioUrlDescarga) {
-              throw new Error('Cobalt no devolvió enlace de audio (revisa COBALT_API_URL / COBALT_API_KEY si tu instancia lo requiere).');
-            }
-
-            // 3) Descargar stream desde Cobalt y convertir a MP3 con ffmpeg
-            const dlRes = await fetch(audioUrlDescarga, {
-              headers: { 'User-Agent': UA_NAV },
-              redirect: 'follow',
-              signal: AbortSignal.timeout(90000)
-            });
-            if (!dlRes.ok) throw new Error(`Error bajando audio (${dlRes.status})`);
-
-            const rawBuffer = Buffer.from(await dlRes.arrayBuffer());
-            if (!rawBuffer.length || rawBuffer.length < 1000) {
-              throw new Error('El archivo descargado está vacío.');
-            }
-
-            const idTmp = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-            const entradaTmp = path.join(os.tmpdir(), `cobalt_in_${idTmp}`);
-            const salidaMp3 = path.join(os.tmpdir(), `cobalt_out_${idTmp}.mp3`);
-            tmpFiles.push(entradaTmp, salidaMp3);
-
-            await fsp.writeFile(entradaTmp, rawBuffer);
-            await runFfmpeg([
-              '-y', '-loglevel', 'error',
-              '-i', entradaTmp,
-              '-vn',
-              '-acodec', 'libmp3lame',
-              '-ab', '192k',
-              salidaMp3
-            ], 90000);
-
-            if (!fs.existsSync(salidaMp3)) throw new Error('No se generó el MP3 final.');
-            const mp3Buffer = await fsp.readFile(salidaMp3);
-
-            await sock.sendMessage(from, {
-              audio: mp3Buffer,
-              mimetype: 'audio/mpeg',
-              ptt: false
-            }, { quoted: msg });
-          } catch (e) {
-            console.error(`[${command}]:`, e);
-            await reply(`❌ No pude descargar/convertir la canción (${String(e.message || 'error').slice(0, 160)}).`);
-          } finally {
-            for (const f of tmpFiles) {
-              try { fs.rmSync(f, { force: true }); } catch {}
-            }
-          }
-                                            }
+        }
 
         else if (command === 'imagen' || command === 'image')
         {
