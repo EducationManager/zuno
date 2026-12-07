@@ -4199,7 +4199,46 @@ if (command === 'setmenu' || command === 'resetmenu') {
                   console.error(`[custom:${command}]:`, e);
                   await reply(`❌ Error al ejecutar \`!${command}\`: ${e.message}`);
                 }
-              }
+              
+      } else if (command === 'borrar-comando') {
+          if (!esOwner) {
+            await reply('❌ Solo el dueño del bot puede borrar comandos dinámicos.');
+            continue;
+          }
+
+          const nombreCmd = (q || '').trim().toLowerCase().replace(/^!/, '');
+          if (!nombreCmd) {
+            await reply('🗑️ Usa: `!borrar-comando <nombre>`');
+            continue;
+          }
+
+          const docCustom = leerDoc('comandos_custom', {});
+          docCustom[botId] = docCustom[botId] || {};
+
+          if (!docCustom[botId][nombreCmd]) {
+            await reply(`❌ No existe un comando custom llamado \`!${nombreCmd}\` en este bot.`);
+            continue;
+          }
+
+          delete docCustom[botId][nombreCmd];
+          guardarDoc('comandos_custom', docCustom);
+
+          await reply(`🗑️ Comando \`!${nombreCmd}\` eliminado y quitado del menú.`);
+
+        } else if (command === 'listar-comandos') {
+          if (!esOwner) {
+            await reply('❌ Solo el dueño del bot puede ver la lista de comandos custom.');
+            continue;
+          }
+
+          const cmds = Object.keys((leerDoc('comandos_custom', {})[botId]) || {});
+          if (!cmds.length) {
+            await reply('🧩 No tienes comandos custom creados en este bot.');
+            continue;
+          }
+
+          await reply(`🧩 *Comandos custom (${cmds.length}):*\n` + cmds.map((c) => `• !${c}`).join('\n'));
+        }
       else if(command === "reiniciar")
       {
         let ahora = Date.now()
