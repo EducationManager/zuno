@@ -2913,7 +2913,19 @@ if (command === 'setmenu' || command === 'resetmenu') {
           }, { quoted: msg });
         } else if (command === 'help') {
           await reply('⚡ *_GAMES_* ⚡\n\n`Para ver la lista de comandos, usa: !menu`');
-        } else if (['insultar', 'bofetada', 'escaparse', 'puñetazo', 'abrazar', 'acurrucar', 'besar', 'beso', 'acariciar', 'patada', 'morder', 'cosquillas', 'picar', 'llorar', 'bailar', 'saludar', 'guiñar', 'sonrojar', 'reirse', 'dormir', 'chocar', 'saludo', 'mano', 'alimentar', 'disparar', 'lanzar', 'mirar', 'pensar', 'like', 'enojarse', 'burlarse', 'aburrirse', 'bostezar', 'sonreir', 'puchero', 'facepalm', 'correr', 'tonto'].includes(command)) {
+        } else if ([
+  'insultar', 'bofetada', 'escaparse', 'puñetazo', 'abrazar', 'acurrucar', 'besar', 'beso',
+  'acariciar', 'patada', 'morder', 'cosquillas', 'picar', 'llorar', 'bailar', 'saludar',
+  'guiñar', 'sonrojar', 'reirse', 'dormir', 'chocar', 'saludo', 'mano', 'alimentar',
+  'disparar', 'lanzar', 'mirar', 'pensar', 'like', 'enojarse', 'burlarse', 'aburrirse',
+  'bostezar', 'sonreir', 'puchero', 'facepalm', 'correr', 'tonto',
+  // ── 30 acciones nuevas ──
+  'aplaudir', 'asustarse', 'celebrar', 'confundido', 'estresado', 'feliz', 'golpear',
+  'ignorar', 'intentar', 'invitar', 'lamer', 'morir', 'moverse', 'nervioso', 'observar',
+  'ofrecer', 'pelear', 'perseguir', 'presumir', 'proteger', 'rechazar', 'rescatar',
+  'revivir', 'robar', 'salto', 'suspirar', 'temblar', 'traicionar', 'animar', 'ganar'
+].includes(command)) {
+
           const ctx = contenido.extendedTextMessage?.contextInfo;
           const mencion = ctx?.mentionedJid?.[0];
           const autorJid = msg.key.fromMe
@@ -2961,6 +2973,38 @@ if (command === 'setmenu' || command === 'resetmenu') {
             facepalm:    { api: 'facepalm', texto: 'se da un facepalm por culpa de', solo: 'se da un facepalm' },
             correr:      { api: 'run', texto: 'sale corriendo de', solo: 'sale corriendo' },
             tonto:       { api: 'baka', texto: 'le dice baka a' }
+              // ── 30 acciones nuevas ──
+  aplaudir:   { api: 'clap', texto: '👏 le aplaude a', solo: 'aplaude' },
+  asustarse:  { api: 'scared', texto: '😱 se asusta de', solo: 'se asusta' },
+  celebrar:   { api: 'cheer', texto: '🎉 celebra junto a', solo: 'celebra' },
+  confundido: { api: 'confused', texto: '😕 está confundido por', solo: 'está confundido' },
+  estresado:  { api: 'stressed', texto: '😫 se estresa por culpa de', solo: 'está estresado' },
+  feliz:      { api: 'happy', texto: '😄 está feliz con', solo: 'está feliz' },
+  golpear:    { api: 'bonk', texto: '🔨 le da un bonk a' },
+  ignorar:    { api: 'shrug', texto: '🤷 ignora a', solo: 'se encoge de hombros' },
+  intentar:   { api: 'nod', texto: '🫡 asiente ante', solo: 'asiente' },
+  invitar:    { api: 'wave', texto: '🎟️ invita a', solo: 'saluda e invita' },
+  lamer:      { api: 'lick', texto: '👅 lame a' },
+  morir:      { api: 'cry', texto: '💀 muere por culpa de', solo: 'muere dramáticamente' },
+  moverse:    { api: 'dance', texto: '💃 se mueve con', solo: 'se pone a bailar' },
+  nervioso:   { api: 'nervous', texto: '😅 se pone nervioso con', solo: 'está nervioso' },
+  observar:   { api: 'stare', texto: '👀 observa a', solo: 'observa en silencio' },
+  ofrecer:    { api: 'feed', texto: '🎁 le ofrece algo a', solo: 'ofrece algo' },
+  pelear:     { api: 'kick', texto: '🥊 pelea contra' },
+  perseguir:  { api: 'run', texto: '🏃 persigue a', solo: 'sale corriendo' },
+  presumir:   { api: 'smug', texto: '😎 presume frente a', solo: 'presume' },
+  proteger:   { api: 'pat', texto: '🛡️ protege a', solo: 'se pone en guardia' },
+  rechazar:   { api: 'nope', texto: '🙅 rechaza a', solo: 'dice que no' },
+  rescatar:   { api: 'cuddle', texto: '🦸 rescata a', solo: 'llega al rescate' },
+  revivir:    { api: 'smile', texto: '✨ revive gracias a', solo: 'revive' },
+  robar:      { api: 'bite', texto: '🥷 le roba a', solo: 'hace un robo sigiloso' },
+  salto:      { api: 'happy', texto: '🦘 salta de alegría con', solo: 'da un salto' },
+  suspirar:   { api: 'sigh', texto: '😮‍💨 suspira por', solo: 'suspira' },
+  temblar:    { api: 'shiver', texto: '🥶 tiembla por', solo: 'tiembla' },
+  traicionar: { api: 'slap', texto: '🗡️ traiciona a' },
+  animar:     { api: 'cheer', texto: '📣 anima a', solo: 'da ánimos' },
+  ganar:      { api: 'thumbsup', texto: '🏆 le gana a', solo: 'celebra la victoria' }
+
           };
 
           const act = acciones[command];
