@@ -2856,10 +2856,141 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
             await reply(`⏳ *Descargando:* ${tituloCancion}`);
 
-            // 2) Consultar múltiples instancias de Cobalt (v10 y v7)
-            let audioUrlDescarga = '';
-            const erroresCobalt = [];
+            // 2A) Helper para consultar instancias estilo Cobalt (v10 / v7)
+            const consultarCobaltStyle = async (hosts, timeoutMs = 14000) => {
+              for (const host of hosts) {
+                if (!host) continue;
+                const baseHost = host.replace(/\/+$/, '');
+                const intentos = [
+                  {
+                    url: `${baseHost}/`,
+                    body: {
+                      url: urlObjetivo,
+                      downloadMode: 'audio',
+                      audioFormat: 'mp3'
+                    }
+                  },
+                  {
+                    url: `${baseHost}/api/json`,
+                    body: {
+                      url: urlObjetivo,
+                      isAudioOnly: true,
+                      aFormat: 'mp3'
+                    }
+                  }
+                ];
 
+                for (const intento of intentos) {
+                  try {
+                    const headers = {
+                      'Content-Type': 'application/json',
+                      'Accept': 'application/json',
+                      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+                    };
+                    if (
+                      process.env.COBALT_API_KEY &&
+                      process.env.COBALT_API_URL &&
+                      baseHost === process.env.COBALT_API_URL.replace(/\/+$/, '')
+                    ) {
+                      headers['Authorization'] = `Api-Key ${process.env.COBALT_API_KEY}`;
+                    }
+
+                    const res = await fetch(intento.url, {
+                      method: 'POST',
+                      headers,
+                      body: JSON.stringify(intento.body),
+                      signal: AbortSignal.timeout(timeoutMs)
+                    });
+
+                    const rawText = await res.text().catch(() => '');
+                    let json = null;
+                    try { json = JSON.parse(rawText); } catch {}
+
+                    if (!res.ok) {
+                      console.error(`[cobalt ${intento.url}] HTTP ${res.status}:`, rawText.slice(0, 200));
+                      continue;
+                    }
+
+                    if (json) {
+                      if ((json.status === 'tunnel' || json.status === 'redirect' || json.status === 'stream') && json.url) {
+                        return json.url;
+                      }
+                      if (json.status === 'picker' && Array.isArray(json.picker)) {
+                        const pick = json.picker.find((p) => p.type === 'audio') || json.picker[0];
+                        if (pick?.url) return pick.url;
+                      }
+                      if (json.status === 'error') {
+                        console.error(`[cobalt ${intento.url}] error json:`, json.error || json.text);
+                      }
+                    }
+                  } catch (e) {
+                    console.error(`[cobalt ${intento.url}] exc:`, e.message);
+                  }
+                }
+              }
+              return '';
+            };
+
+            // 2B) Helper para APIs alternativas JSON (AUDIO_API_URL y Piped)
+            const consultarAlternativas = async () => {
+              const videoIdMatch = urlObjetivo.match(/(?:v=|\/shorts\/|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+              const vid = videoIdMatch?.[1];
+
+              if (process.env.AUDIO_API_URL) {
+                try {
+                  const sep = process.env.AUDIO_API_URL.includes('?') ? '&' : '?';
+                  const r = await fetch(`${process.env.AUDIO_API_URL}${sep}url=${encodeURIComponent(urlObjetivo)}`, {
+                    headers: { 'User-Agent': UA_NAV },
+                    signal: AbortSignal.timeout(20000)
+                  });
+                  if (r.ok) {
+                    const ct = r.headers.get('content-type') || '';
+                    if (ct.includes('audio/') || ct.includes('application/octet-stream')) {
+                      return { directBuffer: Buffer.from(await r.arrayBuffer()) };
+                    }
+                    const j = await r.json().catch(() => null);
+                    const link = j?.url || j?.audio || j?.downloadUrl || j?.data?.url;
+                    if (link) return { streamUrl: link };
+                  } else {
+                    console.error(`[audio_api_url] HTTP ${r.status}`);
+                  }
+                } catch (e) {
+                  console.error('[audio_api_url] exc:', e.message);
+                }
+              }
+
+              if (vid) {
+                const pipedInstances = [
+                  'https://pipedapi.kavin.rocks',
+                  'https://pipedapi.adminforge.de',
+                  'https://api.piped.private.coffee'
+                ];
+                for (const pHost of pipedInstances) {
+                  try {
+                    const pRes = await fetch(`${pHost}/streams/${vid}`, {
+                      headers: { 'Accept': 'application/json', 'User-Agent': UA_NAV },
+                      signal: AbortSignal.timeout(12000)
+                    });
+                    if (!pRes.ok) {
+                      console.error(`[piped ${pHost}] HTTP ${pRes.status}`);
+                      continue;
+                    }
+                    const pJson = await pRes.json().catch(() => null);
+                    const streams = Array.isArray(pJson?.audioStreams) ? pJson.audioStreams : [];
+                    if (streams.length) {
+                      streams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+                      if (streams[0]?.url) return { streamUrl: streams[0].url };
+                    }
+                  } catch (e) {
+                    console.error(`[piped ${pHost}] exc:`, e.message);
+                  }
+                }
+              }
+
+              return null;
+            };
+
+            // 3) Cascada de descarga: Cobalt -> Alternativas
             const cobaltHosts = [
               process.env.COBALT_API_URL,
               'https://cobalt-api.meowing.de',
@@ -2869,97 +3000,41 @@ if (command === 'setmenu' || command === 'resetmenu') {
               'https://api.cobalt.tools'
             ].filter(Boolean);
 
-            for (const host of cobaltHosts) {
-              const baseHost = host.replace(/\/+$/, '');
-              const intentosEndpoint = [
-                {
-                  endpoint: `${baseHost}/`,
-                  payload: {
-                    url: urlObjetivo,
-                    downloadMode: 'audio',
-                    audioFormat: 'mp3',
-                    audioBitrate: '128',
-                    filenameStyle: 'basic'
-                  }
-                },
-                {
-                  endpoint: `${baseHost}/api/json`,
-                  payload: {
-                    url: urlObjetivo,
-                    isAudioOnly: true,
-                    aFormat: 'mp3'
-                  }
-                }
-              ];
-
-              for (const { endpoint, payload } of intentosEndpoint) {
-                try {
-                  const headers = {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'Origin': baseHost,
-                    'Referer': `${baseHost}/`,
-                    'User-Agent': UA_NAV
-                  };
-                  if (process.env.COBALT_API_KEY && (!process.env.COBALT_API_URL || baseHost === process.env.COBALT_API_URL.replace(/\/+$/, ''))) {
-                    headers['Authorization'] = `Api-Key ${process.env.COBALT_API_KEY}`;
-                  }
-
-                  const cRes = await fetch(endpoint, {
-                    method: 'POST',
-                    headers,
-                    body: JSON.stringify(payload),
-                    signal: AbortSignal.timeout(15000)
-                  });
-
-                  const cJson = await cRes.json().catch(() => null);
-                  if (cRes.ok && cJson) {
-                    if ((cJson.status === 'tunnel' || cJson.status === 'redirect' || cJson.status === 'stream') && cJson.url) {
-                      audioUrlDescarga = cJson.url;
-                      break;
-                    }
-                    if (cJson.status === 'picker' && Array.isArray(cJson.picker)) {
-                      const itemAudio = cJson.picker.find((p) => p.type === 'audio') || cJson.picker[0];
-                      if (itemAudio?.url) {
-                        audioUrlDescarga = itemAudio.url;
-                        break;
-                      }
-                    }
-                    if (cJson.status === 'error') {
-                      erroresCobalt.push(`${baseHost}: ${cJson.error?.code || cJson.text || 'error'}`);
-                    }
-                  } else {
-                    erroresCobalt.push(`${baseHost}: HTTP ${cRes.status}`);
-                  }
-                } catch (e) {
-                  erroresCobalt.push(`${baseHost}: ${e.cause?.code || e.message}`);
-                }
-              }
-
-              if (audioUrlDescarga) break;
+            let resultadoAudio = null;
+            const urlCobalt = await consultarCobaltStyle(cobaltHosts, 14000);
+            if (urlCobalt) {
+              resultadoAudio = { streamUrl: urlCobalt };
+            } else {
+              resultadoAudio = await consultarAlternativas();
             }
 
-            if (!audioUrlDescarga) {
-              console.error(`[${command} cobalt fallos]:`, erroresCobalt);
-              throw new Error(`Ninguna instancia de Cobalt respondió (${erroresCobalt[0] || 'sin conexión'}).`);
+            if (!resultadoAudio || (!resultadoAudio.streamUrl && !resultadoAudio.directBuffer)) {
+              throw new Error(
+                'Ninguna instancia devolvió audio (revisa logs de Render para ver el detalle HTTP/error).'
+              );
             }
 
-            // 3) Descargar el stream de Cobalt y convertir/normalizar a MP3 con ffmpeg
-            const dlRes = await fetch(audioUrlDescarga, {
-              headers: { 'User-Agent': UA_NAV },
-              redirect: 'follow',
-              signal: AbortSignal.timeout(90000)
-            });
-            if (!dlRes.ok) throw new Error(`Error bajando audio desde Cobalt (${dlRes.status})`);
+            // 4) Descargar y convertir/normalizar a MP3 con ffmpeg
+            let rawBuffer;
+            if (resultadoAudio.directBuffer) {
+              rawBuffer = resultadoAudio.directBuffer;
+            } else {
+              const dlRes = await fetch(resultadoAudio.streamUrl, {
+                headers: { 'User-Agent': UA_NAV },
+                redirect: 'follow',
+                signal: AbortSignal.timeout(90000)
+              });
+              if (!dlRes.ok) throw new Error(`Error descargando stream (${dlRes.status})`);
+              rawBuffer = Buffer.from(await dlRes.arrayBuffer());
+            }
 
-            const rawBuffer = Buffer.from(await dlRes.arrayBuffer());
-            if (!rawBuffer.length || rawBuffer.length < 1000) {
-              throw new Error('El audio descargado está vacío.');
+            if (!rawBuffer || rawBuffer.length < 1000) {
+              throw new Error('El archivo de audio llegó vacío o incompleto.');
             }
 
             const idTmp = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-            const entradaTmp = path.join(os.tmpdir(), `cobalt_in_${idTmp}`);
-            const salidaMp3 = path.join(os.tmpdir(), `cobalt_out_${idTmp}.mp3`);
+            const entradaTmp = path.join(os.tmpdir(), `audio_in_${idTmp}`);
+            const salidaMp3 = path.join(os.tmpdir(), `audio_out_${idTmp}.mp3`);
             tmpFiles.push(entradaTmp, salidaMp3);
 
             await fsp.writeFile(entradaTmp, rawBuffer);
@@ -2972,18 +3047,19 @@ if (command === 'setmenu' || command === 'resetmenu') {
               salidaMp3
             ], 90000);
 
-            if (!fs.existsSync(salidaMp3)) throw new Error('No se generó el MP3 final.');
+            if (!fs.existsSync(salidaMp3)) throw new Error('No se pudo generar el MP3 final.');
             const mp3Buffer = await fsp.readFile(salidaMp3);
+            const nombreArchivo = `${tituloCancion.slice(0, 60).replace(/[\\/:*?"<>|]/g, '') || 'audio'}.mp3`;
 
             await sock.sendMessage(from, {
               audio: mp3Buffer,
               mimetype: 'audio/mpeg',
               ptt: false,
-              fileName: `${tituloCancion.slice(0, 60).replace(/[\\/:*?"<>|]/g, '') || 'audio'}.mp3`
+              fileName: nombreArchivo
             }, { quoted: msg });
           } catch (e) {
             console.error(`[${command}]:`, e);
-            await reply(`❌ No pude descargar la canción (${String(e.message || 'error').slice(0, 170)}).`);
+            await reply(`❌ No pude descargar la canción (${String(e.message || 'error').slice(0, 175)}).`);
           } finally {
             for (const f of tmpFiles) {
               try { fs.rmSync(f, { force: true }); } catch {}
