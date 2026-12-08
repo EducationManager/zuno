@@ -941,6 +941,12 @@ function formatearDuracion(seg) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
 }
 
+const _lista = (nombre, defecto) => (process.env[nombre]
+  ? process.env[nombre].split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)
+  : defecto);
+const PIPED_INSTANCIAS = _lista('PIPED_URLS', ['https://pipedapi.kavin.rocks', 'https://pipedapi.adminforge.de', 'https://api.piped.private.coffee']);
+const INVIDIOUS_INSTANCIAS = _lista('INVIDIOUS_URLS', ['https://inv.nadeko.net', 'https://yewtu.be', 'https://invidious.nerdvpn.de']);
+
 // Busca en YouTube (sin API key). Si recibe una URL de YouTube la usa directamente.
 async function ytBuscar(consulta) {
   const limpio = String(consulta).trim();
@@ -957,12 +963,12 @@ async function ytBuscar(consulta) {
 
   try {
     const res = await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(limpio)}&sp=EgIQAQ%3D%3D`, {
-      headers: { 'User-Agent': UA_WEB, 'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8', Cookie: 'CONSENT=YES+1' },
+      headers: { 'User-Agent': UA_WEB, 'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8', Cookie: 'CONSENT=YES+cb; SOCS=CAI' },
       signal: AbortSignal.timeout(15000)
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const html = await res.text();
-    const m = html.match(/var ytInitialData\s*=\s*(\{.+?\});\s*<\/script>/s);
+    const m = html.match(/var ytInitialData\s*=\s*(\{.+?\});\s*<\/script>/s) || html.match(/ytInitialData"\]\s*=\s*(\{.+?\});/s);
     if (!m) throw new Error('respuesta sin datos');
     const secciones = JSON.parse(m[1])?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
     for (const s of secciones) {
@@ -985,36 +991,62 @@ async function ytBuscar(consulta) {
     console.error('[play] búsqueda directa falló:', e.message);
   }
 
-  // Respaldo: búsqueda con yt-dlp
+  // Respaldo 1: instancias Piped
+  for (const base of PIPED_INSTANCIAS) {
+    try {
+      const r = await fetch(`${base}/search?q=${encodeURIComponent(limpio)}&filter=videos`, { headers: { 'User-Agent': UA_WEB }, signal: AbortSignal.timeout(8000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const it = ((await r.json()).items || []).find((x) => x.duration > 0 && /v=([\w-]{11})/.test(x.url || ''));
+      if (it) {
+        const id = it.url.match(/v=([\w-]{11})/)[1];
+        return { id, url: `https://www.youtube.com/watch?v=${id}`, titulo: it.title || null, segundos: it.duration };
+      }
+    } catch (e) { console.error(`[play] búsqueda piped ${base}: ${e.message}`); }
+  }
+
+  // Respaldo 2: instancias Invidious
+  for (const base of INVIDIOUS_INSTANCIAS) {
+    try {
+      const r = await fetch(`${base}/api/v1/search?q=${encodeURIComponent(limpio)}&type=video`, { headers: { 'User-Agent': UA_WEB }, signal: AbortSignal.timeout(8000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const it = (await r.json()).find((x) => x.videoId && x.lengthSeconds > 0 && !x.liveNow);
+      if (it) return { id: it.videoId, url: `https://www.youtube.com/watch?v=${it.videoId}`, titulo: it.title || null, segundos: it.lengthSeconds };
+    } catch (e) { console.error(`[play] búsqueda invidious ${base}: ${e.message}`); }
+  }
+
+  // Respaldo 3: yt-dlp
   const { stdout } = await execFileAsync('yt-dlp', [
     '--no-playlist', '--skip-download', '--print', '%(id)s|||%(title)s|||%(duration)s', `ytsearch1:${limpio}`
   ], { timeout: 45000 });
   const [id, titulo, dur] = stdout.trim().split('\n')[0].split('|||');
-  if (!id) throw new Error('No encontré resultados en YouTube.');
+  if (!id) throw new Error('sin resultados en YouTube');
   return { id, url: `https://www.youtube.com/watch?v=${id}`, titulo: titulo || null, segundos: Number(dur) || null };
 }
 
 // Proveedor 1: API de Cobalt (instancia propia o con acceso; ver COBALT_API_URL / COBALT_API_KEY)
 async function audioCobalt(url) {
-  const base = (process.env.COBALT_API_URL || '').replace(/\/+$/, '');
-  if (!base) throw new Error('COBALT_API_URL no configurada');
+  const bases = (process.env.COBALT_API_URL || '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
+  if (!bases.length) throw new Error('COBALT_API_URL no configurada');
   const headers = { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': UA_WEB };
   if (process.env.COBALT_API_KEY) headers.Authorization = `Api-Key ${process.env.COBALT_API_KEY}`;
 
-  const r = await fetch(`${base}/`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ url, downloadMode: 'audio', audioFormat: 'mp3', audioBitrate: '128' }),
-    signal: AbortSignal.timeout(30000)
-  });
-  const j = await r.json().catch(() => null);
-  if (!j) throw new Error(`respuesta inválida (HTTP ${r.status})`);
-  if (j.status === 'error') throw new Error(j.error?.code || 'error de cobalt');
-  if (!['tunnel', 'redirect'].includes(j.status) || !j.url) throw new Error(`estado inesperado: ${j.status}`);
-
-  const d = await fetch(j.url, { headers: { 'User-Agent': UA_WEB }, signal: AbortSignal.timeout(120000) });
-  if (!d.ok) throw new Error(`descarga HTTP ${d.status}`);
-  return Buffer.from(await d.arrayBuffer());
+  let ultimo = new Error('sin respuesta');
+  for (const base of bases) {
+    try {
+      const r = await fetch(`${base}/`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ url, downloadMode: 'audio', audioFormat: 'mp3', audioBitrate: '128' }),
+        signal: AbortSignal.timeout(30000)
+      });
+      const j = await r.json().catch(() => null);
+      if (!j) throw new Error(`respuesta inválida (HTTP ${r.status})`);
+      if (j.status === 'error') throw new Error(j.error?.code || 'error de cobalt');
+      if (!['tunnel', 'redirect'].includes(j.status) || !j.url) throw new Error(`estado inesperado: ${j.status}`);
+      return await descargarBuffer(j.url);
+    } catch (e) { ultimo = e; console.error(`[play] cobalt ${base}: ${e.message}`); }
+  }
+  throw ultimo;
 }
 
 // Proveedor 2: yt-dlp instalado en el servidor (ya extrae y convierte a mp3 con ffmpeg)
@@ -1057,19 +1089,57 @@ async function aMp3(buffer) {
   });
 }
 
+// Proveedor 4: instancias Piped (devuelven las URLs de audio del video)
+async function audioPiped(id) {
+  let ultimo = new Error('sin instancias');
+  for (const base of PIPED_INSTANCIAS) {
+    try {
+      const r = await fetch(`${base}/streams/${id}`, { headers: { 'User-Agent': UA_WEB }, signal: AbortSignal.timeout(10000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const streams = ((await r.json()).audioStreams || []).filter((s) => s.url);
+      if (!streams.length) throw new Error('sin audio');
+      streams.sort((a, b) => (/mp4|m4a/.test(b.mimeType || '') ? 1 : 0) - (/mp4|m4a/.test(a.mimeType || '') ? 1 : 0) || (b.bitrate || 0) - (a.bitrate || 0));
+      return await descargarBuffer(streams[0].url);
+    } catch (e) { ultimo = e; console.error(`[play] piped ${base}: ${e.message}`); }
+  }
+  throw ultimo;
+}
+
+// Proveedor 5: instancias Invidious
+async function audioInvidious(id) {
+  let ultimo = new Error('sin instancias');
+  for (const base of INVIDIOUS_INSTANCIAS) {
+    try {
+      const r = await fetch(`${base}/api/v1/videos/${id}?local=true`, { headers: { 'User-Agent': UA_WEB }, signal: AbortSignal.timeout(10000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const fmts = ((await r.json()).adaptiveFormats || []).filter((f) => String(f.type || '').startsWith('audio/') && f.url);
+      if (!fmts.length) throw new Error('sin audio');
+      fmts.sort((a, b) => Number(b.bitrate || 0) - Number(a.bitrate || 0));
+      const u = fmts[0].url.startsWith('/') ? base + fmts[0].url : fmts[0].url;
+      return await descargarBuffer(u);
+    } catch (e) { ultimo = e; console.error(`[play] invidious ${base}: ${e.message}`); }
+  }
+  throw ultimo;
+}
+
 async function obtenerAudioMp3(video) {
   const proveedores = [];
-  if (process.env.COBALT_API_URL) proveedores.push(['cobalt', audioCobalt]);
-  proveedores.push(['yt-dlp', audioYtDlp], ['pytubefix', audioPytube]);
+  if (process.env.COBALT_API_URL) proveedores.push(['cobalt', (v) => audioCobalt(v.url)]);
+  proveedores.push(
+    ['yt-dlp', (v) => audioYtDlp(v.url)],
+    ['pytubefix', (v) => audioPytube(v.url)],
+    ['piped', (v) => audioPiped(v.id)],
+    ['invidious', (v) => audioInvidious(v.id)]
+  );
 
   const errores = [];
   for (const [nombre, fn] of proveedores) {
     try {
-      const crudo = await fn(video.url);
+      const crudo = await fn(video);
       if (!crudo || crudo.length < 1000) throw new Error('archivo vacío');
       const mp3 = esMp3(crudo) ? crudo : await aMp3(crudo);
       if (mp3.length < 1000) throw new Error('mp3 vacío');
-      console.log(`[play] OK con ${nombre} (${(mp3.length / 1048576).toFixed(1)} MB)`);
+      console.log(`[play] descarga OK con ${nombre} (${(mp3.length / 1048576).toFixed(1)} MB)`);
       return mp3;
     } catch (e) {
       const msg = String(e.stderr || e.message || e).split('\n').filter(Boolean).pop() || 'error';
@@ -1122,17 +1192,19 @@ async function buscarTikTok(consulta, cantidad = 10) {
 
 const normalizarTxt = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ');
 
-// Elige el resultado cuyo sonido (título + artista) coincide más con lo buscado
+// Elige el resultado cuyo sonido/título coincide más con lo buscado
 function mejorSonidoTikTok(videos, consulta) {
-  const palabras = normalizarTxt(consulta).split(/\s+/).filter((p) => p.length > 1);
-  let mejor = videos[0], mejorPuntos = -1;
+  const palabras = [...new Set(normalizarTxt(consulta).split(/\s+/).filter((p) => p.length > 1))];
+  let mejor = null, mejorPuntos = -1, mejorCobertura = 0;
   for (const v of videos) {
+    if (!(v.music_info?.play || v.music || v.play)) continue;
     const sonido = normalizarTxt(`${v.music_info?.title || ''} ${v.music_info?.author || ''}`);
-    let puntos = palabras.filter((p) => sonido.includes(p)).length;
-    if (!(v.music_info?.play || v.music)) puntos -= 1;
-    if (puntos > mejorPuntos) { mejor = v; mejorPuntos = puntos; }
+    const todo = `${sonido} ${normalizarTxt(`${v.title || ''} ${v.author?.unique_id || ''} ${v.author?.nickname || ''}`)}`;
+    const cobertura = palabras.filter((p) => todo.includes(p)).length;
+    const puntos = palabras.filter((p) => sonido.includes(p)).length * 2 + cobertura;
+    if (puntos > mejorPuntos) { mejor = v; mejorPuntos = puntos; mejorCobertura = cobertura; }
   }
-  return mejor;
+  return { video: mejor, cobertura: mejorCobertura, requerido: Math.max(1, Math.ceil(palabras.length / 2)) };
 }
 
 function compactarNumero(n) {
@@ -1141,9 +1213,11 @@ function compactarNumero(n) {
 }
 
 // !play por TikTok: busca, descarga el sonido del mejor resultado y lo deja en MP3
-async function obtenerAudioTikTok(consulta) {
-  const videos = await buscarTikTok(consulta, 10);
-  const v = mejorSonidoTikTok(videos, consulta);
+async function obtenerAudioTikTok(consulta, estricto = true) {
+  const videos = await buscarTikTok(consulta, 12);
+  const { video: v, cobertura, requerido } = mejorSonidoTikTok(videos, consulta);
+  if (!v) throw new Error('los resultados no traen audio');
+  if (estricto && cobertura < requerido) throw new Error('sin coincidencias claras');
   const candidatos = [v.music_info?.play, v.music, v.play, v.hdplay].filter(Boolean);
   let ultimo = new Error('TikTok no devolvió audio');
   for (const u of candidatos) {
@@ -1158,6 +1232,55 @@ async function obtenerAudioTikTok(consulta) {
     } catch (e) { ultimo = e; console.error('[play/tiktok] fuente falló:', e.message); }
   }
   throw ultimo;
+}
+
+// Último recurso: vista previa de 30 s (Deezer / iTunes, sin API key)
+async function obtenerVistaPrevia(consulta) {
+  const errores = [];
+  let hallado = null;
+  try {
+    const r = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(consulta)}&limit=5`, { signal: AbortSignal.timeout(10000) });
+    const t = ((await r.json()).data || []).find((x) => x.preview);
+    if (t) hallado = { url: t.preview, titulo: `${t.title} - ${t.artist?.name || ''}`.replace(/ - $/, '') };
+    else errores.push('deezer: sin resultados');
+  } catch (e) { errores.push(`deezer: ${e.message}`); }
+  if (!hallado) {
+    try {
+      const r = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(consulta)}&media=music&entity=song&limit=5`, { signal: AbortSignal.timeout(10000) });
+      const t = ((await r.json()).results || []).find((x) => x.previewUrl);
+      if (t) hallado = { url: t.previewUrl, titulo: `${t.trackName} - ${t.artistName}` };
+      else errores.push('itunes: sin resultados');
+    } catch (e) { errores.push(`itunes: ${e.message}`); }
+  }
+  if (!hallado) throw new Error(errores.join(' | '));
+  const crudo = await descargarBuffer(hallado.url);
+  const mp3 = esMp3(crudo) ? crudo : await aMp3(crudo);
+  return { mp3, titulo: hallado.titulo, segundos: 30, preview: true };
+}
+
+// Orquesta todas las fuentes en silencio; solo deja el resumen en la consola del servidor
+async function obtenerCancion(consulta) {
+  const log = [];
+  const probar = async (nombre, fn) => {
+    try { const r = await fn(); log.push(`${nombre}: ok`); return r; }
+    catch (e) { log.push(`${nombre}: ${String(e.message || e).split('\n')[0].slice(0, 120)}`); return null; }
+  };
+
+  let r = await probar('tiktok', () => obtenerAudioTikTok(consulta, true));
+
+  if (!r) {
+    const video = await probar('yt-búsqueda', () => ytBuscar(consulta));
+    if (video && !(video.segundos && video.segundos > PLAY_MAX_SEG)) {
+      const mp3 = await probar('yt-descarga', () => obtenerAudioMp3(video));
+      if (mp3) r = { mp3, titulo: video.titulo || consulta, segundos: video.segundos };
+    }
+  }
+  if (!r) r = await probar('tiktok-flexible', () => obtenerAudioTikTok(consulta, false));
+  if (!r) r = await probar('vista-previa', () => obtenerVistaPrevia(consulta));
+
+  console.log(`[play] "${consulta}" → ${log.join(' | ')}`);
+  if (!r) throw new Error('sin resultados');
+  return r;
 }
 
 // Texto del mensaje al que se responde (lo usan !play, !mayus, etc.)
@@ -3031,6 +3154,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
         
         } else if (command === 'play' || command === 'spotify') {
+          const reaccionar = (emoji) => sock.sendMessage(from, { react: { text: emoji, key: msg.key } }).catch(() => {});
           try {
             const consulta = (q || obtenerTextoCitado(contenido)).trim();
             if (!consulta) {
@@ -3038,35 +3162,21 @@ if (command === 'setmenu' || command === 'resetmenu') {
               continue;
             }
 
-            await reply(`🔎 *Buscando en TikTok:* ${consulta}`);
+            await reaccionar('🔎');
+            const { mp3, titulo, preview } = await obtenerCancion(consulta);
 
-            let mp3, titulo, segundos;
-            try {
-              ({ mp3, titulo, segundos } = await obtenerAudioTikTok(consulta));
-            } catch (eTT) {
-              // Respaldo: YouTube (Cobalt / yt-dlp / pytubefix)
-              console.error('[play] TikTok falló, probando YouTube:', eTT.message);
-              await reply('⚠️ No salió por TikTok, pruebo con YouTube...');
-              const video = await ytBuscar(consulta);
-              if (video.segundos && video.segundos > PLAY_MAX_SEG) {
-                await reply(`❌ Ese video dura ${formatearDuracion(video.segundos)} y el máximo permitido es ${formatearDuracion(PLAY_MAX_SEG)}.`);
-                continue;
-              }
-              titulo = video.titulo || consulta;
-              segundos = video.segundos;
-              mp3 = await obtenerAudioMp3(video);
-            }
-
-            await reply(`🎵 *${titulo}*${segundos ? `\n⏱️ ${formatearDuracion(segundos)}` : ''}`);
+            if (preview) await reply(`ℹ️ Solo encontré una vista previa de 30 s de *${titulo}*.`);
             await sock.sendMessage(from, {
               audio: mp3,
               mimetype: 'audio/mpeg',
               ptt: false,
               fileName: `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`
             }, { quoted: msg });
+            await reaccionar('✅');
           } catch (e) {
             console.error(`[${command}]:`, e);
-            await reply(`❌ No pude obtener el audio (${String(e.message || 'error').slice(0, 220)}).`);
+            await reaccionar('❌');
+            await reply('❌ No encontré esa canción. Prueba con otro nombre o agrega el artista (ej: `!play medusa funk dj`).');
           }
         }
 
