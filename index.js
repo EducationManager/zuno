@@ -3154,7 +3154,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
         
         } else if (command === 'play' || command === 'spotify') {
-          const reaccionar = (emoji) => sock.sendMessage(from, { react: { text: emoji, key: msg.key } }).catch(() => {});
+          const m_sg = reply("⏳ Buscando canción ⏳")
           try {
             const consulta = (q || obtenerTextoCitado(contenido)).trim();
             if (!consulta) {
@@ -3162,7 +3162,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
               continue;
             }
 
-            await reaccionar('🔎');
+            
             const { mp3, titulo, preview } = await obtenerCancion(consulta);
 
             if (preview) await reply(`ℹ️ Solo encontré una vista previa de 30 s de *${titulo}*.`);
@@ -3172,7 +3172,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
               ptt: false,
               fileName: `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`
             }, { quoted: msg });
-            await reaccionar('✅');
+            sock.sendMessage(from, {text: "✅ La cancion fue encontrada", edit: m_sg.key})
           } catch (e) {
             console.error(`[${command}]:`, e);
             await reaccionar('❌');
