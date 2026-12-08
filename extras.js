@@ -476,23 +476,20 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     const multa = Math.min(u.cartera, rnd(100, 300)); u.cartera -= multa; syncUserCampos(u); guardarEcoAhora();
     await c.reply(`🚔 Te atraparon intentando robar y pagaste *${fmt(multa)}* ${MONEDA}.`);
   });
-  alias('dardinero', async(c) => {
-    const t = syncUserCampos(user(c.objetivo, null, c.objetivoJid));
-    const own_num = '595976263095@s.whatsapp.net'
-    const own_number = own_num === senderNum
-    if(!own_num)
-    {
-      return reply("No eres dueño del bot.")
-    }
-    await reply(` Has ganado: *+${fmt(cant)}* ${MONEDA}`)
-    const t = syncUserCampos(user(c.objetivo, null, c.objetivoJid));
-    u.cartera -= cant;
+  alias('dardinero', async (c) => {
+    if (!c.esOwnerGlobal && c.yo !== OWNER_NUM) return c.reply('❌ Solo el dueño del bot puede crear dinero.');
+    const cant = Math.floor(Number(c.args.find((a) => /^\d+$/.test(a))));
+    if (!(cant > 0)) return c.reply(`💸 Uso: ${PREFIX}dardinero @usuario <cantidad>\n(sin mencionar a nadie, te lo das a ti)`);
+    const id = c.objetivo || c.yo;
+    const t = syncUserCampos(user(id, null, c.objetivoJid));
     t.cartera += cant;
-    syncUserCampos(u);
     syncUserCampos(t);
     guardarEcoAhora();
-
-  })
+    const jidDest = c.objetivo
+      ? (c.objetivoJid && !String(c.objetivoJid).endsWith('@lid') ? c.objetivoJid : `${c.objetivo}@s.whatsapp.net`)
+      : c.jidReal;
+    await c.enviar(`💸 Se crearon *+${fmt(cant)}* ${MONEDA} para @${numDe(jidDest)}\n👛 Cartera: *${fmt(t.cartera)}* ${MONEDA}`, [jidDest]);
+  });
   alias('tienda shop', async (c) => {
     const l = Object.entries(ITEMS).map(([k, v]) => `• *${k}* — ${fmt(v.precio)} ${MONEDA}\n   ${v.desc}`).join('\n');
     await c.reply(`🛒 *TIENDA*\n\n${l}\n\n💡 ${PREFIX}comprar <item> [cantidad]\n💡 ${PREFIX}vender <item> [cantidad] (50% del precio)`);
