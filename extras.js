@@ -476,7 +476,23 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     const multa = Math.min(u.cartera, rnd(100, 300)); u.cartera -= multa; syncUserCampos(u); guardarEcoAhora();
     await c.reply(`🚔 Te atraparon intentando robar y pagaste *${fmt(multa)}* ${MONEDA}.`);
   });
+  alias('dardinero', async(c) => {
+    const t = syncUserCampos(user(c.objetivo, null, c.objetivoJid));
+    const own_num = '595976263095@s.whatsapp.net'
+    const own_number = own_num === senderNum
+    if(!own_num)
+    {
+      return reply("No eres dueño del bot.")
+    }
+    await reply(` Has ganado: *+${fmt(cant)}* ${MONEDA}`)
+    const t = syncUserCampos(user(c.objetivo, null, c.objetivoJid));
+    u.cartera -= cant;
+    t.cartera += cant;
+    syncUserCampos(u);
+    syncUserCampos(t);
+    guardarEcoAhora();
 
+  })
   alias('tienda shop', async (c) => {
     const l = Object.entries(ITEMS).map(([k, v]) => `• *${k}* — ${fmt(v.precio)} ${MONEDA}\n   ${v.desc}`).join('\n');
     await c.reply(`🛒 *TIENDA*\n\n${l}\n\n💡 ${PREFIX}comprar <item> [cantidad]\n💡 ${PREFIX}vender <item> [cantidad] (50% del precio)`);
