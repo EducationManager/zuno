@@ -1080,6 +1080,86 @@ async function obtenerAudioMp3(video) {
   throw new Error(errores.join(' | '));
 }
 
+// ── Búsqueda en TikTok (vía Tikwm) ───────────────────────────────────────────
+async function buscarTikTok(consulta, cantidad = 10) {
+  const hosts = ['https://www.tikwm.com/api/feed/search', 'https://tikwm.com/api/feed/search'];
+  const headers = {
+    'User-Agent': UA_NAV,
+    Accept: 'application/json, text/plain, */*',
+    Origin: 'https://www.tikwm.com',
+    Referer: 'https://www.tikwm.com/',
+    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'
+  };
+  let ultimoError = new Error('Sin respuesta de Tikwm');
+  for (const host of hosts) {
+    for (let intento = 1; intento <= 2; intento++) {
+      try {
+        const res = await fetch(host, {
+          method: 'POST',
+          headers,
+          body: new URLSearchParams({ keywords: consulta, count: String(cantidad), cursor: '0', web: '1', hd: '1' }).toString(),
+          signal: AbortSignal.timeout(15000)
+        });
+        const texto = await res.text();
+        if (!res.ok) { ultimoError = new Error(`HTTP ${res.status}`); if (res.status === 403 || res.status === 429) break; continue; }
+        let json;
+        try { json = JSON.parse(texto); } catch { ultimoError = new Error('respuesta no JSON'); continue; }
+        if (json.code === 0 && Array.isArray(json.data?.videos)) {
+          if (!json.data.videos.length) throw new Error('sin resultados en TikTok');
+          return json.data.videos;
+        }
+        ultimoError = new Error(`tikwm code ${json.code}: ${json.msg}`);
+        if (/limit/i.test(String(json.msg || ''))) await new Promise((r) => setTimeout(r, 1500)); // límite: 1 consulta/seg
+      } catch (e) {
+        ultimoError = e;
+        if (/sin resultados/.test(e.message)) throw e;
+      }
+    }
+  }
+  console.error('[tiktok-search]', ultimoError.message);
+  throw ultimoError;
+}
+
+const normalizarTxt = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ');
+
+// Elige el resultado cuyo sonido (título + artista) coincide más con lo buscado
+function mejorSonidoTikTok(videos, consulta) {
+  const palabras = normalizarTxt(consulta).split(/\s+/).filter((p) => p.length > 1);
+  let mejor = videos[0], mejorPuntos = -1;
+  for (const v of videos) {
+    const sonido = normalizarTxt(`${v.music_info?.title || ''} ${v.music_info?.author || ''}`);
+    let puntos = palabras.filter((p) => sonido.includes(p)).length;
+    if (!(v.music_info?.play || v.music)) puntos -= 1;
+    if (puntos > mejorPuntos) { mejor = v; mejorPuntos = puntos; }
+  }
+  return mejor;
+}
+
+function compactarNumero(n) {
+  n = Number(n) || 0;
+  return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(n);
+}
+
+// !play por TikTok: busca, descarga el sonido del mejor resultado y lo deja en MP3
+async function obtenerAudioTikTok(consulta) {
+  const videos = await buscarTikTok(consulta, 10);
+  const v = mejorSonidoTikTok(videos, consulta);
+  const candidatos = [v.music_info?.play, v.music, v.play, v.hdplay].filter(Boolean);
+  let ultimo = new Error('TikTok no devolvió audio');
+  for (const u of candidatos) {
+    try {
+      const crudo = await descargarBuffer(u, { Referer: 'https://www.tiktok.com/' });
+      const mp3 = esMp3(crudo) ? crudo : await aMp3(crudo);
+      if (mp3.length < 1000) throw new Error('mp3 vacío');
+      const titulo = v.music_info?.title
+        ? `${v.music_info.title}${v.music_info.author ? ' - ' + v.music_info.author : ''}`
+        : (v.title || consulta);
+      return { mp3, titulo, segundos: v.music_info?.duration || v.duration || null };
+    } catch (e) { ultimo = e; console.error('[play/tiktok] fuente falló:', e.message); }
+  }
+  throw ultimo;
+}
+
 // Texto del mensaje al que se responde (lo usan !play, !mayus, etc.)
 function obtenerTextoCitado(contenido) {
   const ctx = contenido?.extendedTextMessage?.contextInfo;
@@ -2229,6 +2309,26 @@ if (command === 'setmenu' || command === 'resetmenu') {
         const t = Date.now() - (Number(msg.messageTimestamp) * 1000);
         await reply(`🏓 Pong! (${Math.max(t, 0)} ms)`);
 
+        } else if (command === 'tiktoks' || command === 'ttsearch' || command === 'tiktoksearch') {
+          try {
+            const consulta = (q || obtenerTextoCitado(contenido)).trim();
+            if (!consulta) {
+              await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🔎 Uso: !tiktoks <búsqueda>');
+              continue;
+            }
+            const videos = (await buscarTikTok(consulta, 5)).slice(0, 5);
+            const lineas = videos.map((v, i) => {
+              const usuario = v.author?.unique_id || 'tiktok';
+              const titulo = String(v.title || 'Sin título').replace(/\s+/g, ' ').slice(0, 70);
+              return `*${i + 1}.* ${titulo}\n` +
+                `   👤 @${usuario} · ⏱️ ${formatearDuracion(v.duration) || '—'} · ▶️ ${compactarNumero(v.play_count)}\n` +
+                `   🔗 https://www.tiktok.com/@${usuario}/video/${v.video_id}`;
+            });
+            await reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🔎 *TikTok:* ${consulta}\n\n${lineas.join('\n\n')}\n\n_Descarga uno con_ *!tiktok <link>*`);
+          } catch (e) {
+            console.error('[tiktoks]:', e);
+            await reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No pude buscar en TikTok (${String(e.message || 'error').slice(0, 120)}).`);
+          }
         } else if (command === 'tiktok') {
           if (!q) {
             await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Uso: !tiktok <URL>');
@@ -2447,6 +2547,8 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!recordatorios* / *!borrarrecordatorio* <número>'
             ]) +
             seccion('⬇️  𝗗𝗘𝗦𝗖𝗔𝗥𝗚𝗔𝗦', [
+              '*!play* <canción> (busca en TikTok y manda MP3)',
+              '*!tiktoks* <búsqueda>',
               '*!tiktok* <link>',
               '*!tiktok-audio* <link>',
               '*!youtube* <url>',
@@ -2932,29 +3034,35 @@ if (command === 'setmenu' || command === 'resetmenu') {
           try {
             const consulta = (q || obtenerTextoCitado(contenido)).trim();
             if (!consulta) {
-              await reply(`🎵 Usa: \`!${command} <nombre de canción o URL de YouTube>\``);
+              await reply(`🎵 Usa: \`!${command} <nombre de canción>\``);
               continue;
             }
 
-            await reply(`🔎 *Buscando en YouTube:* ${consulta}`);
-            const video = await ytBuscar(consulta);
+            await reply(`🔎 *Buscando en TikTok:* ${consulta}`);
 
-            if (video.segundos && video.segundos > PLAY_MAX_SEG) {
-              await reply(`❌ Ese video dura ${formatearDuracion(video.segundos)} y el máximo permitido es ${formatearDuracion(PLAY_MAX_SEG)}.`);
-              continue;
+            let mp3, titulo, segundos;
+            try {
+              ({ mp3, titulo, segundos } = await obtenerAudioTikTok(consulta));
+            } catch (eTT) {
+              // Respaldo: YouTube (Cobalt / yt-dlp / pytubefix)
+              console.error('[play] TikTok falló, probando YouTube:', eTT.message);
+              await reply('⚠️ No salió por TikTok, pruebo con YouTube...');
+              const video = await ytBuscar(consulta);
+              if (video.segundos && video.segundos > PLAY_MAX_SEG) {
+                await reply(`❌ Ese video dura ${formatearDuracion(video.segundos)} y el máximo permitido es ${formatearDuracion(PLAY_MAX_SEG)}.`);
+                continue;
+              }
+              titulo = video.titulo || consulta;
+              segundos = video.segundos;
+              mp3 = await obtenerAudioMp3(video);
             }
 
-            const titulo = video.titulo || consulta;
-            await reply(`⏳ *Descargando:* ${titulo}${video.segundos ? `\n⏱️ ${formatearDuracion(video.segundos)}` : ''}`);
-
-            const mp3 = await obtenerAudioMp3(video);
-            const nombreArchivo = `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`;
-
+            await reply(`🎵 *${titulo}*${segundos ? `\n⏱️ ${formatearDuracion(segundos)}` : ''}`);
             await sock.sendMessage(from, {
               audio: mp3,
               mimetype: 'audio/mpeg',
               ptt: false,
-              fileName: nombreArchivo
+              fileName: `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`
             }, { quoted: msg });
           } catch (e) {
             console.error(`[${command}]:`, e);
