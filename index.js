@@ -3193,53 +3193,8 @@ if (command === 'setmenu' || command === 'resetmenu') {
               sock.sendMessage(from, {image: {url: api}, caption:'⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu imagen ha sido generada.' }, {quoted:msg})
           } catch(unhandledRejection)
           {
-            reply("⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nAlgo falló al generar la imagen-")
-          }
-
-          }
-           else if (command === 'traducir' || command === 'tr') {
-            try {
-              const idiomaDestino = (args[0] || '').toLowerCase();
-              const ctx =
-                contenido.extendedTextMessage?.contextInfo ||
-                Object.values(contenido).find((v) => v && typeof v === 'object' && v.contextInfo)?.contextInfo;
-              const citado = ctx?.quotedMessage
-                ? (normalizeMessageContent(ctx.quotedMessage) || ctx.quotedMessage)
-                : null;
-              const textoCitado =
-                citado?.conversation ||
-                citado?.extendedTextMessage?.text ||
-                citado?.imageMessage?.caption ||
-                citado?.videoMessage?.caption ||
-                '';
-
-              const textoATraducir = args.slice(1).join(' ').trim() || textoCitado.trim();
-
-              if (!idiomaDestino || !textoATraducir) {
-                await reply('🌐 Usa: `!traducir <idioma> <texto>` o responde a un mensaje con `!traducir en` (ej: `es`, `en`, `pt`, `fr`, `ja`).');
-                continue;
-              }
-
-              const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(idiomaDestino)}&dt=t&q=${encodeURIComponent(textoATraducir)}`;
-              const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-              const data = await res.json();
-              const traduccion = Array.isArray(data?.[0])
-                ? data[0].map((parte) => parte?.[0] || '').join('')
-                : '';
-              const idiomaDetectado = data?.[2] || 'auto';
-
-              if (!traduccion) {
-                await reply('❌ No pude traducir ese texto.');
-                continue;
-              }
-
-              await reply(`🌐 *Traducción (${idiomaDetectado} → ${idiomaDestino})*\n\n${traduccion}`);
-            } catch (e) {
-              console.error('[traducir]:', e);
-              await reply(`❌ Error al traducir: ${e.message || 'error desconocido'}`);
-            }
+            reply("*_🛠️ HERRAMIENTAS_* \n\nAlgo falló al generar la imagen-")
+          }        
 
           } else if (command === 'clima') {
             try {

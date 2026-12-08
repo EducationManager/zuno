@@ -138,7 +138,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
   // ═════════════════════════════════════════════════════════════════════════
   // ECONOMÍA
   // ═════════════════════════════════════════════════════════════════════════
-  const TRABAJOS = ['programador', 'repartidor', 'cocinero', 'albañil', 'diseñador', 'taxista', 'jardinero', 'mecánico', 'streamer', 'profesor particular', 'pescador', 'barista'];
+  const TRABAJOS = ['programador', 'repartidor', 'cocinero', 'albañil', 'diseñador', 'taxista', 'jardinero', 'mecánico', 'streamer', 'profesor particular', 'pescador', 'barista', 'prostituta'];
   const ITEMS = {
     pala:    { precio: 800,   desc: '+20% de ganancia en !trabajar (pasivo)' },
     laptop:  { precio: 5000,  desc: '+60% de ganancia en !trabajar (pasivo)' },
@@ -323,6 +323,21 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     guardarEcoAhora();
     await c.reply(`🎁 *Recompensa diaria:* +${fmt(premio)} ${MONEDA}\n🔥 Racha: ${u.racha} día(s)${lvl ? '\n' + lvl : ''}`);
   });
+  alias('prostituirme prosituta', async(c) => {
+    const cd = 30 * 60e3, u = syncUserCampos(c.u), ahora = Date.now();
+    if(ahora - u.ultTrabajo < cd) return c.reply(`⏳ Ya te duele el culo, puedes volver a trabajar en *${tiempo(cd - (ahora - ultTrabajo))}`)
+    ultTrabajo = ahora;
+    let bonus = 1 + u.nivel * 0.02;
+    if (tiene(u, 'laptop')) bonus += 0.6; else if (tiene(u, 'pala')) bonus += 0.2;
+    const ganancia = Math.floor(rnd(150, 400) * bonus);
+    u.cartera += ganancia;
+    syncUserCampos(u);
+    const lvl = darXp(u, 20);
+    guardarEcoAhora();
+
+    await c.reply(`🔥 Trabajaste como *${pick(TRABAJOS)}* y ganaste *${fmt(ganancia)}* ${MONEDA}${bonus > 1.3 ? ' (con bonus de herramientas/nivel)' : ''}${lvl ? '\n' + lvl : ''}`);
+  })
+
 
   alias('trabajar work chambear', async (c) => {
     const cd = 30 * 60e3, u = syncUserCampos(c.u), ahora = Date.now();
