@@ -3154,7 +3154,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
         
         } else if (command === 'play' || command === 'spotify') {
-          const m_sg = reply("⏳ Buscando canción ⏳")
+          const m_sg = await sock.sendMessage(from, { text: "⏳ Buscando canción ⏳"}, {quoted: msg})
           try {
             const consulta = (q || obtenerTextoCitado(contenido)).trim();
             if (!consulta) {
