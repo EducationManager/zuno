@@ -931,6 +931,155 @@ function contextoDe(msg) {
   return Object.values(c).find((v) => v && typeof v === 'object' && v.contextInfo)?.contextInfo;
 }
 
+// ── !play: búsqueda en YouTube → descarga (Cobalt / yt-dlp / pytubefix) → recodificado a MP3 ──
+const PLAY_MAX_SEG = Number(process.env.PLAY_MAX_SEG || 900); // duración máxima (15 min por defecto)
+const UA_WEB = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+
+function formatearDuracion(seg) {
+  if (!seg) return '';
+  const h = Math.floor(seg / 3600), m = Math.floor((seg % 3600) / 60), s = seg % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
+
+// Busca en YouTube (sin API key). Si recibe una URL de YouTube la usa directamente.
+async function ytBuscar(consulta) {
+  const limpio = String(consulta).trim();
+  const mUrl = limpio.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{11})/i);
+  if (mUrl) {
+    const url = `https://www.youtube.com/watch?v=${mUrl[1]}`;
+    let titulo = null;
+    try {
+      const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(8000) });
+      if (r.ok) titulo = (await r.json())?.title || null;
+    } catch {}
+    return { id: mUrl[1], url, titulo, segundos: null };
+  }
+
+  try {
+    const res = await fetch(`https://www.youtube.com/results?search_query=${encodeURIComponent(limpio)}&sp=EgIQAQ%3D%3D`, {
+      headers: { 'User-Agent': UA_WEB, 'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8', Cookie: 'CONSENT=YES+1' },
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const html = await res.text();
+    const m = html.match(/var ytInitialData\s*=\s*(\{.+?\});\s*<\/script>/s);
+    if (!m) throw new Error('respuesta sin datos');
+    const secciones = JSON.parse(m[1])?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+    for (const s of secciones) {
+      for (const it of s?.itemSectionRenderer?.contents || []) {
+        const v = it.videoRenderer;
+        if (!v?.videoId) continue;
+        const segundos = (v.lengthText?.simpleText || '').split(':').reverse()
+          .reduce((a, p, i) => a + Number(p) * 60 ** i, 0);
+        if (!segundos) continue; // transmisiones en vivo
+        return {
+          id: v.videoId,
+          url: `https://www.youtube.com/watch?v=${v.videoId}`,
+          titulo: v.title?.runs?.map((r) => r.text).join('') || null,
+          segundos
+        };
+      }
+    }
+    throw new Error('sin resultados');
+  } catch (e) {
+    console.error('[play] búsqueda directa falló:', e.message);
+  }
+
+  // Respaldo: búsqueda con yt-dlp
+  const { stdout } = await execFileAsync('yt-dlp', [
+    '--no-playlist', '--skip-download', '--print', '%(id)s|||%(title)s|||%(duration)s', `ytsearch1:${limpio}`
+  ], { timeout: 45000 });
+  const [id, titulo, dur] = stdout.trim().split('\n')[0].split('|||');
+  if (!id) throw new Error('No encontré resultados en YouTube.');
+  return { id, url: `https://www.youtube.com/watch?v=${id}`, titulo: titulo || null, segundos: Number(dur) || null };
+}
+
+// Proveedor 1: API de Cobalt (instancia propia o con acceso; ver COBALT_API_URL / COBALT_API_KEY)
+async function audioCobalt(url) {
+  const base = (process.env.COBALT_API_URL || '').replace(/\/+$/, '');
+  if (!base) throw new Error('COBALT_API_URL no configurada');
+  const headers = { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': UA_WEB };
+  if (process.env.COBALT_API_KEY) headers.Authorization = `Api-Key ${process.env.COBALT_API_KEY}`;
+
+  const r = await fetch(`${base}/`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ url, downloadMode: 'audio', audioFormat: 'mp3', audioBitrate: '128' }),
+    signal: AbortSignal.timeout(30000)
+  });
+  const j = await r.json().catch(() => null);
+  if (!j) throw new Error(`respuesta inválida (HTTP ${r.status})`);
+  if (j.status === 'error') throw new Error(j.error?.code || 'error de cobalt');
+  if (!['tunnel', 'redirect'].includes(j.status) || !j.url) throw new Error(`estado inesperado: ${j.status}`);
+
+  const d = await fetch(j.url, { headers: { 'User-Agent': UA_WEB }, signal: AbortSignal.timeout(120000) });
+  if (!d.ok) throw new Error(`descarga HTTP ${d.status}`);
+  return Buffer.from(await d.arrayBuffer());
+}
+
+// Proveedor 2: yt-dlp instalado en el servidor (ya extrae y convierte a mp3 con ffmpeg)
+async function audioYtDlp(url) {
+  return conTmp(async (dir) => {
+    await execFileAsync('yt-dlp', [
+      '-f', 'bestaudio/best', '--no-playlist', '-x', '--audio-format', 'mp3', '--audio-quality', '5',
+      '--ffmpeg-location', FFMPEG_BIN, '-o', path.join(dir, 'yt.%(ext)s'), url
+    ], { timeout: 180000, maxBuffer: 16 * 1024 * 1024 });
+    const f = (await fsp.readdir(dir)).find((n) => n.startsWith('yt.'));
+    if (!f) throw new Error('yt-dlp no generó archivo');
+    return fsp.readFile(path.join(dir, f));
+  });
+}
+
+// Proveedor 3: servidor pytubefix (el método anterior de !play)
+async function audioPytube(url) {
+  const baseServer = (process.env.PYTUBE_SERVER_URL || 'http://127.0.0.1:5000').replace(/\/+$/, '');
+  const res = await fetch(`${baseServer}/audio?q=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(120000) });
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    throw new Error(errJson?.error || `HTTP ${res.status}`);
+  }
+  return Buffer.from(await res.arrayBuffer());
+}
+
+function esMp3(buf) {
+  return buf.length > 3 && ((buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0));
+}
+
+// Recodifica cualquier audio (webm/opus, m4a, etc.) a MP3 128 kbps
+async function aMp3(buffer) {
+  return conTmp(async (dir) => {
+    const entrada = path.join(dir, 'in.bin');
+    const salida = path.join(dir, 'out.mp3');
+    await fsp.writeFile(entrada, buffer);
+    await runFfmpeg(['-y', '-loglevel', 'error', '-i', entrada, '-vn', '-map_metadata', '-1',
+      '-c:a', 'libmp3lame', '-b:a', '128k', '-ar', '44100', '-ac', '2', salida], 180000);
+    return fsp.readFile(salida);
+  });
+}
+
+async function obtenerAudioMp3(video) {
+  const proveedores = [];
+  if (process.env.COBALT_API_URL) proveedores.push(['cobalt', audioCobalt]);
+  proveedores.push(['yt-dlp', audioYtDlp], ['pytubefix', audioPytube]);
+
+  const errores = [];
+  for (const [nombre, fn] of proveedores) {
+    try {
+      const crudo = await fn(video.url);
+      if (!crudo || crudo.length < 1000) throw new Error('archivo vacío');
+      const mp3 = esMp3(crudo) ? crudo : await aMp3(crudo);
+      if (mp3.length < 1000) throw new Error('mp3 vacío');
+      console.log(`[play] OK con ${nombre} (${(mp3.length / 1048576).toFixed(1)} MB)`);
+      return mp3;
+    } catch (e) {
+      const msg = String(e.stderr || e.message || e).split('\n').filter(Boolean).pop() || 'error';
+      errores.push(`${nombre}: ${msg.slice(0, 80)}`);
+      console.error(`[play] ${nombre} falló:`, e.message);
+    }
+  }
+  throw new Error(errores.join(' | '));
+}
+
 // Texto del mensaje al que se responde (lo usan !play, !mayus, etc.)
 function obtenerTextoCitado(contenido) {
   const ctx = contenido?.extendedTextMessage?.contextInfo;
@@ -1156,14 +1305,14 @@ async function manejarAudioPendiente({ sock, msg, from }) {
 async function comandoSaudio({ sock, msg, from, reply }) {
   limpiarSesionesSaudio();
   if (!soporteAudioStickerOk) {
-    return reply(`⚡ *_Utilities_* ⚡\n\n❌ Stickers con sonido no disponibles: ${errorSoporteAudioSticker}`);
+    return reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Stickers con sonido no disponibles: ${errorSoporteAudioSticker}`);
   }
 
-  const uso = '⚡ *_Utilities_* ⚡\n\n 🎧 *STICKER CON SONIDO*\n\nResponde a un video, imagen o sticker con *!saudio*.\n• Video con sonido: uso sus primeros 5 segundos de audio.\n• Imagen, sticker o video sin sonido: te pediré una nota de voz (máx. 10 s).';
+  const uso = '⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n 🎧 *STICKER CON SONIDO*\n\nResponde a un video, imagen o sticker con *!saudio*.\n• Video con sonido: uso sus primeros 5 segundos de audio.\n• Imagen, sticker o video sin sonido: te pediré una nota de voz (máx. 10 s).';
   const media = buscarMedia(msg);
   if (!media) return reply(uso);
   if (!media.origen) {
-    return reply('⚡ *_Utilities_* ⚡\n\n❌ No pude descargar ese archivo (se envió antes de que el bot estuviera activo).\nEnvíalo de nuevo con !saudio en el pie de foto.');
+    return reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No pude descargar ese archivo (se envió antes de que el bot estuviera activo).\nEnvíalo de nuevo con !saudio en el pie de foto.');
   }
 
   const inyectarMeta = (buf) => {
@@ -1190,7 +1339,7 @@ async function comandoSaudio({ sock, msg, from, reply }) {
         animado: Boolean(media.info.isAnimated),
         expira: Date.now() + SESION_TTL_MS
       });
-      return reply(`⚡ *_Utilities_* ⚡\n\n🎨 Sticker listo. Envíame ahora un *audio de máximo ${SEG_AUDIO_MAX} segundos* (nota de voz o archivo de audio).\n⏱️ Tienes 2 minutos.`);
+      return reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🎨 Sticker listo. Envíame ahora un *audio de máximo ${SEG_AUDIO_MAX} segundos* (nota de voz o archivo de audio).\n⏱️ Tienes 2 minutos.`);
     }
 
     const esVideo = media.tipo === 'videoMessage';
@@ -1214,10 +1363,10 @@ async function comandoSaudio({ sock, msg, from, reply }) {
       animado: esVideo,
       expira: Date.now() + SESION_TTL_MS
     });
-    return reply(`⚡ *_Utilities_* ⚡\n\n🖼️ Sticker listo. Envíame ahora un *audio de máximo ${SEG_AUDIO_MAX} segundos* (nota de voz o archivo de audio).\n⏱️ Tienes 2 minutos.`);
+    return reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🖼️ Sticker listo. Envíame ahora un *audio de máximo ${SEG_AUDIO_MAX} segundos* (nota de voz o archivo de audio).\n⏱️ Tienes 2 minutos.`);
   } catch (e) {
     console.error('[saudio] error:', e);
-    return reply('⚡ *_Utilities_* ⚡\n\n❌ No pude preparar el sticker con sonido.\n_Detalle: ' + String(e.message || e).slice(0, 250) + '_');
+    return reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No pude preparar el sticker con sonido.\n_Detalle: ' + String(e.message || e).slice(0, 250) + '_');
   }
 
 }
@@ -1541,7 +1690,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           if (!esOwner) { await reply('No eres dueño del bot.'); continue; }
           const on = command === 'activarbot';
           setAjuste(botId, { activo: on });
-          await reply(`⚡ *_Utilities_* ⚡\n\nBOT STATUS: *${on ? 'ACTIVADO' : 'DESACTIVADO'}*`);
+          await reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nBOT STATUS: *${on ? 'ACTIVADO' : 'DESACTIVADO'}*`);
           continue;
         }
 
@@ -1665,7 +1814,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
         } else if (command === 'ruleta') {
           const randomNumber = Math.floor(Math.random() * 10);
           await reply('⏳ Girando ruleta ⏳');
-          await reply(`⚡ GAMES ⚡\n\nLa ruleta cayó en el número: *${randomNumber}*`);
+          await reply(`⚡ 🕹️ *ZONA RECREATIVA* ⚡\n\nLa ruleta cayó en el número: *${randomNumber}*`);
 
         
         } else if (command === 'crear-clan') {
@@ -2028,11 +2177,11 @@ if (command === 'setmenu' || command === 'resetmenu') {
           await reply(`⚡ *_Games_* ⚡\n\n${result}`);
         } else if (command === 'tiktok-audio') {
           if (!q) {
-            await reply('⚡ *_Utilities_* ⚡\n\n❌ Uso: !tiktok-audio <tu-video>');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Uso: !tiktok-audio <tu-video>');
             continue;
           }
           if (!q.includes('tiktok.com')) {
-            await reply('⚡ *_Utilities_* ⚡\n\n❌ El link es incorrecto, revisa la ortografía.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ El link es incorrecto, revisa la ortografía.');
             continue;
           }
           await reply('⏳ Extrayendo audio ⏳');
@@ -2040,7 +2189,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             const json = { code: 0, data: await consultarTikwm(q) };
             const audioUrl = json?.data?.music || json?.data?.play;
             if (json?.code !== 0 || !audioUrl) {
-              await reply('⚡ *_Utilities_* ⚡\n\n❌ No se pudo extraer el audio.');
+              await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No se pudo extraer el audio.');
               continue;
             }
             await sock.sendMessage(from, {
@@ -2050,7 +2199,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             }, { quoted: msg });
           } catch (e) {
             console.error('[tiktok-audio]:', e);
-            await reply('⚡ *_Utilities_* ⚡\n\n❌ Error al obtener el audio, inténtalo más tarde.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Error al obtener el audio, inténtalo más tarde.');
           }
 
       }
@@ -2068,7 +2217,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           meta = await sock.groupMetadata(from);
         } catch(e)
         {
-          return reply(`⚡ *_Utilities_* ⚡\n\nDebes usar este comando en un grupo(Solo si eres dueño del bot)`)
+          return reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nDebes usar este comando en un grupo(Solo si eres dueño del bot)`)
         }
         const ids = meta.participants.map((p) => p.id);
         const list = ids.map((id) => `@${id.split('@')[0]}`).join(' ');
@@ -2082,13 +2231,13 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
         } else if (command === 'tiktok') {
           if (!q) {
-            await reply('⚡ *_Utilities_* ⚡\n\n❌ Uso: !tiktok <URL>');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Uso: !tiktok <URL>');
             continue;
           }
 
           else if (!/tiktok\.com/i.test(q))
           {
-            await reply('⚡ *_Utilities_* ⚡\n\n❌ El link es incorrecto');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ El link es incorrecto');
             continue;
           }
           try {
@@ -2125,7 +2274,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
               video: convertido,
               mimetype: 'video/mp4',
               caption:
-                `⚡ *_Utilities_* ⚡\n` +
+                `⚡ *_🛠️ HERRAMIENTAS_* ⚡\n` +
                 `\`Title:\` _${title || 'Desconocido'}_\n\n` +
                 `\`Creador:\` *_${creador}_*\n\n` +
                 `\`Comentarios:\` *_${comments}_*\n\n` +
@@ -2135,19 +2284,19 @@ if (command === 'setmenu' || command === 'resetmenu') {
             }, { quoted: msg });
           } catch (e) {
             console.error('[tiktok]:', e);
-            await reply('⚡ *_Utilities_* ⚡\n\n❌ Ocurrió un error al descargar el video, inténtalo más tarde.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Ocurrió un error al descargar el video, inténtalo más tarde.');
           }
         } else if (command === 'youtube') {
           let archivo;
           try {
             if (!q) {
-              await reply('⚡ *_Utilities_* ⚡\n\n❌ Uso: !youtube <URL>');
+              await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Uso: !youtube <URL>');
               continue;
             }
             const parsedUrl = new URL(q.trim());
             const hostsValidos = ['youtube.com', 'www.youtube.com', 'youtu.be', 'm.youtube.com'];
             if (!hostsValidos.includes(parsedUrl.hostname)) {
-              await reply('⚡ *_Utilities_* ⚡\n\n❌ Enlace de YouTube inválido.');
+              await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Enlace de YouTube inválido.');
               continue;
             }
 
@@ -2168,11 +2317,11 @@ if (command === 'setmenu' || command === 'resetmenu') {
             await sock.sendMessage(from, {
               video,
               mimetype: 'video/mp4',
-              caption: '⚡ *_Utilities_* ⚡\n\nTu video ha sido descargado.'
+              caption: '⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu video ha sido descargado.'
             }, { quoted: msg });
           } catch (error) {
             console.error('YT-DLP:', error);
-            await reply('⚡ *_Utilities_* ⚡\n\n❌ Error descargando el video.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Error descargando el video.');
           } finally {
             if (archivo) {
               try { fs.rmSync(archivo, { force: true }); } catch {}
@@ -2181,10 +2330,10 @@ if (command === 'setmenu' || command === 'resetmenu') {
          } else if (command === 'joke-en' || command === 'joke-es') {
               const lista = command === 'joke-en' ? CHISTES.en : CHISTES.es;
               const [pregunta, respuesta] = lista[Math.floor(Math.random() * lista.length)].split('|');
-              await reply(`⚡ *_GAMES_* ⚡\n\n\`${pregunta}\`\n\n\`${respuesta}\``);
+              await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n\`${pregunta}\`\n\n\`${respuesta}\``);
         } else if (command === 'dado') {
           const random = Math.floor(Math.random() * 6) + 1;
-          await reply(`⚡ *_GAMES_* ⚡\n\n🎲 *El dado cayó en:* \`${random}\``);
+          await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n🎲 *El dado cayó en:* \`${random}\``);
         
               
         } else if (command === 'menu') {
@@ -2780,290 +2929,36 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
         
         } else if (command === 'play' || command === 'spotify') {
-          const tmpFiles = [];
           try {
             const consulta = (q || obtenerTextoCitado(contenido)).trim();
             if (!consulta) {
-              await reply(`🎵 Usa: \`!${command} <nombre de canción o URL de YouTube/Spotify>\``);
+              await reply(`🎵 Usa: \`!${command} <nombre de canción o URL de YouTube>\``);
               continue;
             }
 
-            let urlObjetivo = /^https?:\/\//i.test(consulta) ? consulta : '';
-            let tituloCancion = consulta;
+            await reply(`🔎 *Buscando en YouTube:* ${consulta}`);
+            const video = await ytBuscar(consulta);
 
-            // 1) Resolver URL/búsqueda desde Spotify o YouTube
-            if (!urlObjetivo || !/(?:youtube\.com\/(?:watch|shorts)|youtu\.be\/)/i.test(urlObjetivo)) {
-              let textoBusqueda = consulta;
-
-              if (/open\.spotify\.com/i.test(urlObjetivo)) {
-                try {
-                  const spRes = await fetch(
-                    `https://open.spotify.com/oembed?url=${encodeURIComponent(urlObjetivo)}`,
-                    { headers: { 'User-Agent': UA_NAV }, signal: AbortSignal.timeout(10000) }
-                  );
-                  if (spRes.ok) {
-                    const spJson = await spRes.json();
-                    if (spJson?.title) {
-                      textoBusqueda = spJson.title;
-                      tituloCancion = spJson.title;
-                    }
-                  }
-                } catch {}
-              }
-
-              const ytSearchRes = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'User-Agent': UA_NAV
-                },
-                body: JSON.stringify({
-                  context: {
-                    client: {
-                      clientName: 'WEB',
-                      clientVersion: '2.20260101.00.00',
-                      hl: 'es',
-                      gl: 'PY'
-                    }
-                  },
-                  query: textoBusqueda
-                }),
-                signal: AbortSignal.timeout(15000)
-              });
-
-              if (!ytSearchRes.ok) {
-                throw new Error(`Error buscando en YouTube (${ytSearchRes.status})`);
-              }
-
-              const rawSearch = await ytSearchRes.text();
-              const ids = [...rawSearch.matchAll(/"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"/g)].map((m) => m[1]);
-              const videoId = ids.find(Boolean);
-
-              if (!videoId) {
-                throw new Error('No encontré resultados en YouTube para esa búsqueda.');
-              }
-
-              const tituloMatch = rawSearch.match(/"title"\s*:\s*\{"runs"\s*:\s*\[\{"text"\s*:\s*"((?:\\.|[^"\\])+)"\}/);
-              if (tituloMatch?.[1]) {
-                try {
-                  tituloCancion = JSON.parse(`"${tituloMatch[1]}"`);
-                } catch {
-                  tituloCancion = tituloMatch[1].replace(/\\u0026/g, '&');
-                }
-              }
-              urlObjetivo = `https://www.youtube.com/watch?v=${videoId}`;
+            if (video.segundos && video.segundos > PLAY_MAX_SEG) {
+              await reply(`❌ Ese video dura ${formatearDuracion(video.segundos)} y el máximo permitido es ${formatearDuracion(PLAY_MAX_SEG)}.`);
+              continue;
             }
 
-            await reply(`⏳ *Descargando:* ${tituloCancion}`);
+            const titulo = video.titulo || consulta;
+            await reply(`⏳ *Descargando:* ${titulo}${video.segundos ? `\n⏱️ ${formatearDuracion(video.segundos)}` : ''}`);
 
-            // 2A) Helper para consultar instancias estilo Cobalt (v10 / v7)
-            const consultarCobaltStyle = async (hosts, timeoutMs = 14000) => {
-              for (const host of hosts) {
-                if (!host) continue;
-                const baseHost = host.replace(/\/+$/, '');
-                const intentos = [
-                  {
-                    url: `${baseHost}/`,
-                    body: {
-                      url: urlObjetivo,
-                      downloadMode: 'audio',
-                      audioFormat: 'mp3'
-                    }
-                  },
-                  {
-                    url: `${baseHost}/api/json`,
-                    body: {
-                      url: urlObjetivo,
-                      isAudioOnly: true,
-                      aFormat: 'mp3'
-                    }
-                  }
-                ];
-
-                for (const intento of intentos) {
-                  try {
-                    const headers = {
-                      'Content-Type': 'application/json',
-                      'Accept': 'application/json',
-                      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
-                    };
-                    if (
-                      process.env.COBALT_API_KEY &&
-                      process.env.COBALT_API_URL &&
-                      baseHost === process.env.COBALT_API_URL.replace(/\/+$/, '')
-                    ) {
-                      headers['Authorization'] = `Api-Key ${process.env.COBALT_API_KEY}`;
-                    }
-
-                    const res = await fetch(intento.url, {
-                      method: 'POST',
-                      headers,
-                      body: JSON.stringify(intento.body),
-                      signal: AbortSignal.timeout(timeoutMs)
-                    });
-
-                    const rawText = await res.text().catch(() => '');
-                    let json = null;
-                    try { json = JSON.parse(rawText); } catch {}
-
-                    if (!res.ok) {
-                      console.error(`[cobalt ${intento.url}] HTTP ${res.status}:`, rawText.slice(0, 200));
-                      continue;
-                    }
-
-                    if (json) {
-                      if ((json.status === 'tunnel' || json.status === 'redirect' || json.status === 'stream') && json.url) {
-                        return json.url;
-                      }
-                      if (json.status === 'picker' && Array.isArray(json.picker)) {
-                        const pick = json.picker.find((p) => p.type === 'audio') || json.picker[0];
-                        if (pick?.url) return pick.url;
-                      }
-                      if (json.status === 'error') {
-                        console.error(`[cobalt ${intento.url}] error json:`, json.error || json.text);
-                      }
-                    }
-                  } catch (e) {
-                    console.error(`[cobalt ${intento.url}] exc:`, e.message);
-                  }
-                }
-              }
-              return '';
-            };
-
-            // 2B) Helper para APIs alternativas JSON (AUDIO_API_URL y Piped)
-            const consultarAlternativas = async () => {
-              const videoIdMatch = urlObjetivo.match(/(?:v=|\/shorts\/|youtu\.be\/)([A-Za-z0-9_-]{11})/);
-              const vid = videoIdMatch?.[1];
-
-              if (process.env.AUDIO_API_URL) {
-                try {
-                  const sep = process.env.AUDIO_API_URL.includes('?') ? '&' : '?';
-                  const r = await fetch(`${process.env.AUDIO_API_URL}${sep}url=${encodeURIComponent(urlObjetivo)}`, {
-                    headers: { 'User-Agent': UA_NAV },
-                    signal: AbortSignal.timeout(20000)
-                  });
-                  if (r.ok) {
-                    const ct = r.headers.get('content-type') || '';
-                    if (ct.includes('audio/') || ct.includes('application/octet-stream')) {
-                      return { directBuffer: Buffer.from(await r.arrayBuffer()) };
-                    }
-                    const j = await r.json().catch(() => null);
-                    const link = j?.url || j?.audio || j?.downloadUrl || j?.data?.url;
-                    if (link) return { streamUrl: link };
-                  } else {
-                    console.error(`[audio_api_url] HTTP ${r.status}`);
-                  }
-                } catch (e) {
-                  console.error('[audio_api_url] exc:', e.message);
-                }
-              }
-
-              if (vid) {
-                const pipedInstances = [
-                  'https://pipedapi.kavin.rocks',
-                  'https://pipedapi.adminforge.de',
-                  'https://api.piped.private.coffee'
-                ];
-                for (const pHost of pipedInstances) {
-                  try {
-                    const pRes = await fetch(`${pHost}/streams/${vid}`, {
-                      headers: { 'Accept': 'application/json', 'User-Agent': UA_NAV },
-                      signal: AbortSignal.timeout(12000)
-                    });
-                    if (!pRes.ok) {
-                      console.error(`[piped ${pHost}] HTTP ${pRes.status}`);
-                      continue;
-                    }
-                    const pJson = await pRes.json().catch(() => null);
-                    const streams = Array.isArray(pJson?.audioStreams) ? pJson.audioStreams : [];
-                    if (streams.length) {
-                      streams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-                      if (streams[0]?.url) return { streamUrl: streams[0].url };
-                    }
-                  } catch (e) {
-                    console.error(`[piped ${pHost}] exc:`, e.message);
-                  }
-                }
-              }
-
-              return null;
-            };
-
-            // 3) Cascada de descarga: Cobalt -> Alternativas
-            const cobaltHosts = [
-              process.env.COBALT_API_URL,
-              'https://cobalt-api.meowing.de',
-              'https://cobalt-backend.canine.tools',
-              'https://cbl.cx',
-              'https://cobalt.api.timelessnesses.me',
-              'https://api.cobalt.tools'
-            ].filter(Boolean);
-
-            let resultadoAudio = null;
-            const urlCobalt = await consultarCobaltStyle(cobaltHosts, 14000);
-            if (urlCobalt) {
-              resultadoAudio = { streamUrl: urlCobalt };
-            } else {
-              resultadoAudio = await consultarAlternativas();
-            }
-
-            if (!resultadoAudio || (!resultadoAudio.streamUrl && !resultadoAudio.directBuffer)) {
-              throw new Error(
-                'Ninguna instancia devolvió audio (revisa logs de Render para ver el detalle HTTP/error).'
-              );
-            }
-
-            // 4) Descargar y convertir/normalizar a MP3 con ffmpeg
-            let rawBuffer;
-            if (resultadoAudio.directBuffer) {
-              rawBuffer = resultadoAudio.directBuffer;
-            } else {
-              const dlRes = await fetch(resultadoAudio.streamUrl, {
-                headers: { 'User-Agent': UA_NAV },
-                redirect: 'follow',
-                signal: AbortSignal.timeout(90000)
-              });
-              if (!dlRes.ok) throw new Error(`Error descargando stream (${dlRes.status})`);
-              rawBuffer = Buffer.from(await dlRes.arrayBuffer());
-            }
-
-            if (!rawBuffer || rawBuffer.length < 1000) {
-              throw new Error('El archivo de audio llegó vacío o incompleto.');
-            }
-
-            const idTmp = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-            const entradaTmp = path.join(os.tmpdir(), `audio_in_${idTmp}`);
-            const salidaMp3 = path.join(os.tmpdir(), `audio_out_${idTmp}.mp3`);
-            tmpFiles.push(entradaTmp, salidaMp3);
-
-            await fsp.writeFile(entradaTmp, rawBuffer);
-            await runFfmpeg([
-              '-y', '-loglevel', 'error',
-              '-i', entradaTmp,
-              '-vn',
-              '-acodec', 'libmp3lame',
-              '-ab', '192k',
-              salidaMp3
-            ], 90000);
-
-            if (!fs.existsSync(salidaMp3)) throw new Error('No se pudo generar el MP3 final.');
-            const mp3Buffer = await fsp.readFile(salidaMp3);
-            const nombreArchivo = `${tituloCancion.slice(0, 60).replace(/[\\/:*?"<>|]/g, '') || 'audio'}.mp3`;
+            const mp3 = await obtenerAudioMp3(video);
+            const nombreArchivo = `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`;
 
             await sock.sendMessage(from, {
-              audio: mp3Buffer,
+              audio: mp3,
               mimetype: 'audio/mpeg',
               ptt: false,
               fileName: nombreArchivo
             }, { quoted: msg });
           } catch (e) {
             console.error(`[${command}]:`, e);
-            await reply(`❌ No pude descargar la canción (${String(e.message || 'error').slice(0, 175)}).`);
-          } finally {
-            for (const f of tmpFiles) {
-              try { fs.rmSync(f, { force: true }); } catch {}
-            }
+            await reply(`❌ No pude obtener el audio (${String(e.message || 'error').slice(0, 220)}).`);
           }
         }
 
@@ -3072,15 +2967,15 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const ahora = Date.now()
           const tiempoPasado = ahora - ultimavez
 
-          if(tiempoPasado < coldown) return reply("⚡ *_Utilities_* ⚡\n\nDebes esperar 40 segundos.")
+          if(tiempoPasado < coldown) return reply("⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nDebes esperar 40 segundos.")
           ultimavez = ahora
           try {
-            if(!q) return reply("⚡ *_Utilities_* ⚡\n\nDebes ingresar: !ai <tu-imagen-prompt>")
+            if(!q) return reply("⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nDebes ingresar: !ai <tu-imagen-prompt>")
               const api = `https://image.pollinations.ai/prompt/${encodeURIComponent(q)}?width=512&height=512&seed=&nologo=true`
-              sock.sendMessage(from, {image: {url: api}, caption:'⚡ *_Utilities_* ⚡\n\nTu imagen ha sido generada.' }, {quoted:msg})
+              sock.sendMessage(from, {image: {url: api}, caption:'⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu imagen ha sido generada.' }, {quoted:msg})
           } catch(unhandledRejection)
           {
-            reply("⚡ *_Utilities_* ⚡\n\nAlgo falló al generar la imagen-")
+            reply("⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nAlgo falló al generar la imagen-")
           }
 
           }
@@ -3201,23 +3096,23 @@ if (command === 'setmenu' || command === 'resetmenu') {
             '`Grand Theft Auto San Andreas`', '`Batman Arkham Asylum`'
           ];
           const chosen = games[Math.floor(Math.random() * games.length)];
-          await reply(`⚡ *_GAMES_* ⚡\n\nTu videojuego aleatorio es: ${chosen}`);
+          await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nTu videojuego aleatorio es: ${chosen}`);
         } else if (command === 'probably') {
           const ctx = contenido.extendedTextMessage?.contextInfo;
           const menci = ctx?.mentionedJid?.[0];
           const autor = msg.key.participant || msg.key.remoteJid;
           if (!menci) {
-            await reply('⚡ *_GAMES_* ⚡\n\n`Uso: !probably <@mención>`');
+            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n`Uso: !probably <@mención>`');
             continue;
           }
           const opciones = ['`gay`', '`exitoso`', '`inteligente`', '`rico`', '`anti pala supremo`'];
           const elegido = opciones[Math.floor(Math.random() * opciones.length)];
           await sock.sendMessage(from, {
-            text: `⚡ *_GAMES_* ⚡\n\nEs probable que @${menci.split('@')[0]} sea: ${elegido}`,
+            text: `⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nEs probable que @${menci.split('@')[0]} sea: ${elegido}`,
             mentions: [autor, menci]
           }, { quoted: msg });
         } else if (command === 'help') {
-          await reply('⚡ *_GAMES_* ⚡\n\n`Para ver la lista de comandos, usa: !menu`');
+          await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n`Para ver la lista de comandos, usa: !menu`');
         } else if (['insultar', 'bofetada', 'escaparse', 'puñetazo', 'abrazar', 'acurrucar', 'besar', 'beso', 'acariciar', 'patada', 'morder', 'cosquillas', 'picar', 'llorar', 'bailar', 'saludar', 'guiñar', 'sonrojar', 'reirse', 'dormir', 'chocar', 'saludo', 'mano', 'alimentar', 'disparar', 'lanzar', 'mirar', 'pensar', 'like', 'enojarse', 'burlarse', 'aburrirse', 'bostezar', 'sonreir', 'puchero', 'facepalm', 'correr', 'tonto'].includes(command)) {
           const ctx = contenido.extendedTextMessage?.contextInfo;
           const mencion = ctx?.mentionedJid?.[0];
@@ -3272,11 +3167,11 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
           const conMencion = !!mencion && soloNum(mencion) !== soloNum(autorJid);
           if (mencion && !conMencion && !act.solo) {
-            await reply('⚡ *_GAMES_* ⚡\n\n❌ Menciona a *otra* persona.');
+            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n❌ Menciona a *otra* persona.');
             continue;
           }
           if (!conMencion && !act.solo) {
-            await reply(`⚡ *_GAMES_* ⚡\n\nEl comando es: !${command} <@mención>`);
+            await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nEl comando es: !${command} <@mención>`);
             continue;
           }
 
@@ -3326,34 +3221,34 @@ if (command === 'setmenu' || command === 'resetmenu') {
         {
 
           if (!q) {
-            await reply('⚡ *_GAMES_* ⚡\n\nEl comando es: !oraculo <tu-pregunta>');
+            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nEl comando es: !oraculo <tu-pregunta>');
             continue;
           }
           if (!q.includes('¿') && !q.includes('?')) {
-            await reply('⚡ *_GAMES_* ⚡\n\nTu pregunta debe contener: ¿ o ?');
+            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nTu pregunta debe contener: ¿ o ?');
             continue;
           }
           const respuestas = ['Sí', 'No', 'Claro', 'Obvio no', 'Obvio sí'];
           const ran = respuestas[Math.floor(Math.random() * respuestas.length)];
-          await reply(`⚡ *_GAMES_* ⚡\n\n\`Oráculo:\` *${ran}*`);
+          await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n\`Oráculo:\` *${ran}*`);
         } else if (command === 'impostor') {
           if (!q || !['1', '2'].includes(q.trim())) {
-            await reply('⚡ *_GAMES_* ⚡\n\nEl comando es: `!impostor <1|2>`\n1 = Aves | 2 = Objetos con pantalla');
+            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nEl comando es: `!impostor <1|2>`\n1 = Aves | 2 = Objetos con pantalla');
             continue;
           }
           if (q.trim() === '1') {
             const aves = ['Cuervo', 'Águila', 'Gallina', 'Pato', 'Paloma', 'Gorrión', 'Canario', 'Loro', 'Tucán', 'Flamenco', 'Pingüino', 'Búho', 'Colibrí', 'Cisne', 'Halcón'];
             const ave = aves[Math.floor(Math.random() * aves.length)];
-            await reply(`⚡ *_GAMES_* ⚡\n\nTu *Ave* es: \`${ave}\`\n\n*Borra este mensaje ("Eliminar para mí").*`);
+            await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nTu *Ave* es: \`${ave}\`\n\n*Borra este mensaje ("Eliminar para mí").*`);
           } else {
             const objetos = ['Televisor', 'Monitor', 'Laptop', 'Smartphone', 'Tablet', 'Smartwatch', 'Nintendo Switch', 'Steam Deck', 'Cámara digital', 'Proyector'];
             const obj = objetos[Math.floor(Math.random() * objetos.length)];
-            await reply(`⚡ *_GAMES_* ⚡\n\nTu *Objeto* es: \`${obj}\`\n\n*Borra este mensaje ("Eliminar para mí").*`);
+            await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nTu *Objeto* es: \`${obj}\`\n\n*Borra este mensaje ("Eliminar para mí").*`);
           }
 
         } else if (command === 'trato') {
           if (!q) {
-            await reply('⚡ *_Utilities_* ⚡\n\n🤝 Uso: `!trato @usuario <detalle del trato>`\nEjemplo: `!trato @jose me debe 50 dólares`');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🤝 Uso: `!trato @usuario <detalle del trato>`\nEjemplo: `!trato @jose me debe 50 dólares`');
             continue;
           }
 
@@ -3376,7 +3271,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           guardar(db);
 
           await sock.sendMessage(from, {
-            text: `⚡ *_Utilities_* ⚡\n\n🤝 *Trato guardado (#${db.tratos[from].length})*\n\n📝 *Detalle:* ${q}\n👤 *Registrado por:* @${autorJid.split('@')[0]}`,
+            text: `⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🤝 *Trato guardado (#${db.tratos[from].length})*\n\n📝 *Detalle:* ${q}\n👤 *Registrado por:* @${autorJid.split('@')[0]}`,
             mentions: [autorJid, ...mencionados]
           }, { quoted: msg });
 
@@ -3385,7 +3280,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const listaTratos = db.tratos?.[from] || [];
 
           if (!listaTratos.length) {
-            await reply('⚡ *_Utilities_* ⚡\n\n📭 No hay tratos registrados en este chat.\nUsa `!trato @usuario <detalle>` para agregar uno.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n📭 No hay tratos registrados en este chat.\nUsa `!trato @usuario <detalle>` para agregar uno.');
             continue;
           }
 
@@ -3398,7 +3293,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           });
 
           await sock.sendMessage(from, {
-            text: `⚡ *_Utilities_* ⚡\n\n📋 *TRATOS PENDIENTES*\n\n${lineas.join('\n\n')}\n\n💡 _Usa \`!pagado <número>\` para cerrar un trato._`,
+            text: `⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n📋 *TRATOS PENDIENTES*\n\n${lineas.join('\n\n')}\n\n💡 _Usa \`!pagado <número>\` para cerrar un trato._`,
             mentions: Array.from(menciones)
           }, { quoted: msg });
 
@@ -3408,7 +3303,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const listaTratos = db.tratos?.[from] || [];
 
           if (Number.isNaN(indice) || indice < 0 || indice >= listaTratos.length) {
-            await reply('⚡ *_Utilities_* ⚡\n\n❌ Indica un número válido de trato.\nRevisa la lista con `!tratos` y usa `!pagado <número>`.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Indica un número válido de trato.\nRevisa la lista con `!tratos` y usa `!pagado <número>`.');
             continue;
           }
 
@@ -3417,23 +3312,23 @@ if (command === 'setmenu' || command === 'resetmenu') {
           guardar(db);
 
           await sock.sendMessage(from, {
-            text: `⚡ *_Utilities_* ⚡\n\n✅ *Trato cerrado y eliminado:*\n~${eliminado.texto}~`,
+            text: `⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n✅ *Trato cerrado y eliminado:*\n~${eliminado.texto}~`,
             mentions: eliminado.mencionados || []
           }, { quoted: msg });
         }
           else if (command === 'qr-generate') {
           if (!q) {
-            await reply('⚡ *_Utilities_* ⚡\n\nEl comando es: !qr-generate <tu-texto>');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nEl comando es: !qr-generate <tu-texto>');
             continue;
           }
           if (q.length > 100) {
-            await reply('⚡ *_Utilities_* ⚡\n\nTu código QR debe tener como máximo 100 caracteres.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu código QR debe tener como máximo 100 caracteres.');
             continue;
           }
           const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=${encodeURIComponent(q)}`;
           await sock.sendMessage(from, {
             image: { url: qrUrl },
-            caption: `⚡ *_Utilities_* ⚡\n\nTu QR de: ${q} ha sido generado correctamente.`
+            caption: `⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu QR de: ${q} ha sido generado correctamente.`
           }, { quoted: msg });
         } else if (command === 'stickeraudio') {
           await comandoSaudio({ sock, msg, from, reply });
@@ -3446,7 +3341,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const tipo = ['imageMessage', 'videoMessage'].find((key) => targetMsg?.[key])
             || (/^image\//i.test(targetMsg?.documentMessage?.mimetype || '') ? 'documentMessage' : null);
           if (!tipo) {
-            await reply('⚡ *_Utilities_* ⚡\n\n❌ Envía una imagen o video, o responde a uno con !s');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Envía una imagen o video, o responde a uno con !s');
             continue;
           }
 
@@ -3459,7 +3354,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           }
 
           if (quoted && !cacheado && !info.url && !info.directPath) {
-            await reply('⚡ *_Utilities_* ⚡\n\n❌ No pude descargar ese archivo (se envió antes de que el bot estuviera activo).\nEnvíalo de nuevo con !s en el pie de foto.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No pude descargar ese archivo (se envió antes de que el bot estuviera activo).\nEnvíalo de nuevo con !s en el pie de foto.');
             continue;
           }
 
@@ -3533,7 +3428,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             await sock.sendMessage(from, { sticker: ponerExifWebp(sticker, exif) }, { quoted: msg });
           } catch (err) {
             console.error('ERROR STICKER:', err);
-            await reply('⚡ *_Utilities_* ⚡\n\n❌ Error creando el sticker.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Error creando el sticker.');
           } finally {
             for (const f of [entrada, salida]) {
               try { fs.rmSync(f, { force: true }); } catch {}
@@ -3578,7 +3473,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const targetMsg = quoted || contenido;
 
           if (!targetMsg?.videoMessage) {
-            await reply('⚡ *_Utilities_* ⚡\n\n❌ Responde a un video o envíalo con `!mp3`.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Responde a un video o envíalo con `!mp3`.');
             continue;
           }
 
@@ -3630,7 +3525,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const json = await res.json();
           const level = Array.isArray(json) ? json[0] : null;
           if (!level || !level.songLink) {
-            await reply('⚡ *_Utilities_* ⚡\n\n`Sonido no encontrado.`');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n`Sonido no encontrado.`');
             continue;
           }
           await reply('⏳ `Descargando audio de GD` ⏳');
@@ -3642,7 +3537,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             }, { quoted: msg });
           } catch (e) {
             console.error('[gdsong]:', e);
-            await reply('⚡ *_Utilities_* ⚡\n\n`Sonido no encontrado.`');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n`Sonido no encontrado.`');
           }
         } else if (command === 'nosound' || command === 'sinaudio') {
           try {
