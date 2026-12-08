@@ -325,7 +325,7 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
   });
   alias('prostituirme prosituta', async(c) => {
     const cd = 30 * 60e3, u = syncUserCampos(c.u), ahora = Date.now();
-    if (ahora - u.ultTrabajo < cd) return c.reply(`⏳ Estás cansado. Puedes volver a trabajar en *${tiempo(cd - (ahora - u.ultTrabajo))}*.\n💡 Una poción reinicia el tiempo.`);
+    if (ahora - u.ultTrabajo < cd) return c.reply(`⏳ Te duele el fundillo puedes volver en *${tiempo(cd - (ahora - u.ultTrabajo))}*.\n💡 Una poción reinicia el tiempo.`);
     u.ultTrabajo = ahora;
     let bonus = 1 + u.nivel * 0.02;
     if (tiene(u, 'laptop')) bonus += 0.7; else if (tiene(u, 'pala')) bonus += 0.4;
