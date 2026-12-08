@@ -3165,7 +3165,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             
             const { mp3, titulo, preview } = await obtenerCancion(consulta);
 
-            if (preview) await reply(`ℹ️ Solo encontré una vista previa de 30 s de *${titulo}*.`);
+            if (preview) await sock.sendMessage(from, {text: `ℹ️ Solo encontré una vista previa de 30 s de *${titulo}*.`, edit: m_sg.key});
             await sock.sendMessage(from, {
               audio: mp3,
               mimetype: 'audio/mpeg',
@@ -3175,7 +3175,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             sock.sendMessage(from, {text: "✅ La cancion fue encontrada", edit: m_sg.key})
           } catch (e) {
             console.error(`[${command}]:`, e);
-            await reaccionar('❌');
+            sock.sendMessage(from, {text: `❌ La cancion no fue encontrada`, edit: m_sg.key})
             await reply('❌ No encontré esa canción. Prueba con otro nombre o agrega el artista (ej: `!play medusa funk dj`).');
           }
         }
