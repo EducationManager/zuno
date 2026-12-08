@@ -325,17 +325,16 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
   });
   alias('prostituirme prosituta', async(c) => {
     const cd = 30 * 60e3, u = syncUserCampos(c.u), ahora = Date.now();
-    if(ahora - u.ultTrabajo < cd) return c.reply(`⏳ Ya te duele el culo, puedes volver a trabajar en *${tiempo(cd - (ahora - ultTrabajo))}`)
-    ultTrabajo = ahora;
+    if (ahora - u.ultTrabajo < cd) return c.reply(`⏳ Estás cansado. Puedes volver a trabajar en *${tiempo(cd - (ahora - u.ultTrabajo))}*.\n💡 Una poción reinicia el tiempo.`);
+    u.ultTrabajo = ahora;
     let bonus = 1 + u.nivel * 0.02;
-    if (tiene(u, 'laptop')) bonus += 0.6; else if (tiene(u, 'pala')) bonus += 0.2;
+    if (tiene(u, 'laptop')) bonus += 0.7; else if (tiene(u, 'pala')) bonus += 0.4;
     const ganancia = Math.floor(rnd(150, 400) * bonus);
     u.cartera += ganancia;
     syncUserCampos(u);
     const lvl = darXp(u, 20);
     guardarEcoAhora();
-
-    await c.reply(`🔥 Trabajaste como *${pick(TRABAJOS)}* y ganaste *${fmt(ganancia)}* ${MONEDA}${bonus > 1.3 ? ' (con bonus de herramientas/nivel)' : ''}${lvl ? '\n' + lvl : ''}`);
+    await c.reply(`🔥 Trabajaste como Prostituta/o* y ganaste *${fmt(ganancia)}* ${MONEDA}${bonus > 1.3 ? ' (con bonus de herramientas/nivel)' : ''}${lvl ? '\n' + lvl : ''}`);
   })
 
 
