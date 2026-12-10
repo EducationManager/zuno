@@ -2480,16 +2480,67 @@ if (command === 'setmenu' || command === 'resetmenu') {
           continue;
         }
 
-        else if (command === 'acepto') {
-          limpiarPropuestasExpiradas();
-          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const autorKey = jidCasamientoBase(autorJid);
-          const prop = propuestasMatrimonio.get(autorKey);
+        // ── Sistema de Casamiento completo ───────────────────────────────────────────
+const TIEMPO_PROPUESTA_MS = 2 * 60 * 1000; // 2 minutos para aceptar/rechazar
+const propuestasMatrimonio = new Map(); // clave -> { deJid, paraJid, keysObjetivo: Set, chatJid, expira }
 
-          if (!prop || prop.expira <= Date.now()) {
-            await reply('❌ No tienes ninguna propuesta de matrimonio pendiente.');
-            continue;
-          }
+function jidCasamientoBase(jid = '') {
+  return String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+}
+
+async function obtenerClavesUsuarioCasamiento(sock, from, jid) {
+  const keys = new Set();
+  const base = jidCasamientoBase(jid);
+  if (base) keys.add(base);
+
+  if (from && String(from).endsWith('@g.us') && jid) {
+    try {
+      const meta = await sock.groupMetadata(from);
+      const p = (meta?.participants || []).find((x) =>
+        [x.id, x.lid, x.phoneNumber].filter(Boolean).some((cand) =>
+          cand === jid || jidCasamientoBase(cand) === base
+        )
+      );
+      if (p) {
+        for (const campo of [p.id, p.lid, p.phoneNumber]) {
+          const n = jidCasamientoBase(campo);
+          if (n) keys.add(n);
+        }
+      }
+    } catch {}
+  }
+
+  if (sock?.signalRepository?.lidMapping && jid) {
+    try {
+      if (String(jid).endsWith('@lid')) {
+        const pn = await sock.signalRepository.lidMapping.getPNForLID(jid);
+        if (jidCasamientoBase(pn)) keys.add(jidCasamientoBase(pn));
+      } else {
+        const lid = await sock.signalRepository.lidMapping.getLIDForPN(jid);
+        if (jidCasamientoBase(lid)) keys.add(jidCasamientoBase(lid));
+      }
+    } catch {}
+  }
+
+  return [...keys];
+}
+
+function buscarPropuestaParaUsuario(clavesUsuario) {
+  limpiarPropuestasExpiradas();
+  for (const prop of new Set(propuestasMatrimonio.values())) {
+    if (prop.expira <= Date.now()) continue;
+    const match = clavesUsuario.some((k) => prop.keysObjetivo.has(k));
+    if (match) return prop;
+  }
+  return null;
+}
+
+function borrarPropuesta(prop) {
+  for (const [k, v] of propuestasMatrimonio.entries()) {
+    if (v === prop) propuestasMatrimonio.delete(k);
+  }
+}
+
 
           propuestasMatrimonio.delete(autorKey);
           const db = getDbCasamiento();
