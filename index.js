@@ -1,4 +1,4 @@
-﻿const express = require('express')
+const express = require('express')
 const app = express()
 const CHISTES = require('./chistes.js')
 let ultimoQR = null;      // último QR emitido por WhatsApp (solo mientras no esté vinculado)
@@ -141,6 +141,58 @@ const guardar = (db) => guardarDoc('tratos', db);
 
 // ── Módulo de extras (economía, tienda, ahorcado, antilink, noticias, tts, recordatorios) ──
 const extras = require('./extras.js')({ leerDoc, guardarDoc, numDe, OWNER_NUM, PREFIX });
+
+// ── Gacha + comandos de anime (anime.js) ──
+// Se enlaza solo a la tabla de comandos de extras: no hace falta tocar extras.js
+try {
+  const E = extras._test;
+  if (E?.C && !E.C.gacha) {
+    const ecoActual = () => E.getEco();
+    const fmtN = (n) => Math.floor(n).toLocaleString('es-PY');
+    const syncU = (u) => {
+      if (!u || typeof u !== 'object') return u;
+      const c = Math.max(0, Math.floor(Number(u.cartera ?? u.wallet ?? u.coins ?? u.saldo ?? 0) || 0));
+      const b = Math.max(0, Math.floor(Number(u.banco ?? u.bank ?? 0) || 0));
+      u.cartera = u.wallet = u.coins = u.saldo = c;
+      u.banco = u.bank = b;
+      return u;
+    };
+    const guardarEcoYa = () => {
+      const e = ecoActual();
+      for (const k of Object.keys(e.users || {})) syncU(e.users[k]);
+      guardarDoc('economia', e);
+    };
+    const darXpAnime = (u, cant) => {
+      u.xp = (u.xp || 0) + cant;
+      const nuevo = E.nivelDe(u.xp);
+      if (nuevo > (u.nivel || 1)) {
+        const bono = nuevo * 100;
+        u.nivel = nuevo; u.cartera += bono; syncU(u);
+        return `🆙 ¡Subiste al *nivel ${nuevo}*! Bono: +${fmtN(bono)} 🪙`;
+      }
+      return null;
+    };
+    const tiempoTxt = (ms) => {
+      const s = Math.ceil(ms / 1000), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+      return [d && `${d}d`, h && `${h}h`, m && `${m}m`, (x || !(d || h || m)) && `${x}s`].filter(Boolean).join(' ');
+    };
+    require('./anime.js')({
+      alias: (nombres, fn) => { for (const n of nombres.split(' ')) E.C[n] = fn; },
+      syncUserCampos: syncU,
+      guardarEcoAhora: guardarEcoYa,
+      darXp: darXpAnime,
+      leerDoc, guardarDoc,
+      fmt: fmtN,
+      pick: (a) => a[Math.floor(Math.random() * a.length)],
+      tiempo: tiempoTxt,
+      MONEDA: '🪙', PREFIX, numDe, OWNER_NUM,
+      nombreDe: (id) => ecoActual().users?.[id]?.nombre || `+${id}`
+    });
+    console.log('[anime] gacha y comandos de anime cargados');
+  }
+} catch (e) {
+  console.error('[anime] no se pudo cargar anime.js:', e.message);
+}
 
 // ── Módulo de duelos con economía, armas, tienda, apuestas y +300 coins al ganar ──
 const crearSistemaDuelo = require('./duelo.js');
@@ -1578,6 +1630,56 @@ const TIEMPO_MUERTE_CLAN_MS = 24 * 60 * 60 * 1000;
 function jidClanBase(jid = '') {
   return String(jid).split('@')[0].split(':')[0].replace(/\D/g, '');
 }
+// ── Sistema de Casamiento completo ───────────────────────────────────────────
+const TIEMPO_PROPUESTA_MS = 2 * 60 * 1000; // 2 minutos para aceptar/rechazar
+const propuestasMatrimonio = new Map(); // claveDestino -> { deJid, paraJid, chatJid, expira }
+
+function jidCasamientoBase(jid = '') {
+  return String(jid).split('@')[0].split(':')[0].replace(/\D/g, '');
+}
+
+function getDbCasamiento() {
+  const db = leerDoc('casamientos_data', { parejas: {} });
+  if (!db.parejas || typeof db.parejas !== 'object') db.parejas = {};
+  return db;
+}
+
+function guardarDbCasamiento(db) {
+  guardarDoc('casamientos_data', db);
+}
+
+function buscarParejaDe(db, userJid) {
+  const k = jidCasamientoBase(userJid);
+  if (!k) return null;
+  for (const [idPareja, p] of Object.entries(db.parejas)) {
+    const a = jidCasamientoBase(p.u1);
+    const b = jidCasamientoBase(p.u2);
+    if (a === k || b === k) {
+      return { idPareja, pareja: p, companeroJid: a === k ? p.u2 : p.u1 };
+    }
+  }
+  return null;
+}
+
+function limpiarPropuestasExpiradas() {
+  const ahora = Date.now();
+  for (const [k, v] of propuestasMatrimonio.entries()) {
+    if (v.expira <= ahora) propuestasMatrimonio.delete(k);
+  }
+}
+
+function formatearTiempoRestante(ms) {
+  const tot = Math.max(1, Math.ceil(ms / 1000));
+  const dias = Math.floor(tot / 86400);
+  const horas = Math.floor((tot % 86400) / 3600);
+  const mins = Math.floor((tot % 3600) / 60);
+  const segs = tot % 60;
+  if (dias > 0) return `${dias}d ${horas}h`;
+  if (horas > 0) return `${horas}h ${mins}m`;
+  if (mins > 0) return `${mins}m ${segs}s`;
+  return `${segs}s`;
+}
+
 
 function getDbClanes() {
   const db = leerDoc('clanes_data', { clanes: {}, muertosClan: {} });
@@ -2322,7 +2424,228 @@ if (command === 'setmenu' || command === 'resetmenu') {
             console.error('[gsearch]:', e);
             await reply(`❌ Error al buscar: ${e.message || 'error desconocido'}`);
           }
-          } else if (command === 'mi-saiyajin') {
+          } 
+        // ── Comandos de Casamiento ────────────────────────────────────────────
+       else if (command === 'casar' || command === 'proponer') {
+          limpiarPropuestasExpiradas();
+          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
+          const autorKey = jidCasamientoBase(autorJid);
+          const objetivoJid = obtenerUsuarioObjetivo(msg, contenido, args);
+          const objetivoKey = jidCasamientoBase(objetivoJid || '');
+
+          if (!objetivoJid || !objetivoKey) {
+            await reply('💍 Usa: `!casar @usuario` o responde a su mensaje con `!casar`.');
+            continue;
+          }
+          if (objetivoKey === autorKey) {
+            await reply('❌ ¡No puedes casarte contigo mismo!');
+            continue;
+          }
+
+          const db = getDbCasamiento();
+          const yaCasadoYo = buscarParejaDe(db, autorJid);
+          if (yaCasadoYo) {
+            await reply(`💔 Ya estás casado/a con @${jidCasamientoBase(yaCasadoYo.companeroJid)}. Usa \`!divorciar\` primero.`);
+            continue;
+          }
+
+          const yaCasadoEl = buscarParejaDe(db, objetivoJid);
+          if (yaCasadoEl) {
+            await reply(`💍 @${objetivoKey} ya está casado/a con @${jidCasamientoBase(yaCasadoEl.companeroJid)}.`);
+            continue;
+          }
+
+          const propuestaExistente = propuestasMatrimonio.get(objetivoKey);
+          if (propuestaExistente && propuestaExistente.expira > Date.now()) {
+            await reply(`⏳ @${objetivoKey} ya tiene una propuesta de matrimonio pendiente.`);
+            continue;
+          }
+
+          propuestasMatrimonio.set(objetivoKey, {
+            deJid: autorJid,
+            paraJid: objetivoJid,
+            chatJid: from,
+            expira: Date.now() + TIEMPO_PROPUESTA_MS
+          });
+
+          await sock.sendMessage(from, {
+            text:
+              `💒 *¡PROPUESTA DE MATRIMONIO!* 💍\n\n` +
+              `💘 @${autorKey} le pide matrimonio a @${objetivoKey}!\n\n` +
+              `• Responde con *!aceptar* para decir *¡Sí, acepto!*\n` +
+              `• Responde con *!rechazar* para declinar.\n` +
+              `⏱️ _Tienes 2 minutos para responder._`,
+            mentions: [autorJid, objetivoJid]
+          }, { quoted: msg });
+          continue;
+        }
+
+        else if (command === 'aceptar') {
+          limpiarPropuestasExpiradas();
+          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
+          const autorKey = jidCasamientoBase(autorJid);
+          const prop = propuestasMatrimonio.get(autorKey);
+
+          if (!prop || prop.expira <= Date.now()) {
+            await reply('❌ No tienes ninguna propuesta de matrimonio pendiente.');
+            continue;
+          }
+
+          propuestasMatrimonio.delete(autorKey);
+          const db = getDbCasamiento();
+
+          if (buscarParejaDe(db, autorJid) || buscarParejaDe(db, prop.deJid)) {
+            await reply('❌ Alguien de los dos ya se casó mientras tanto.');
+            continue;
+          }
+
+          const k1 = jidCasamientoBase(prop.deJid);
+          const k2 = autorKey;
+          const idPareja = [k1, k2].sort().join('_');
+          const afinidad = Math.floor(Math.random() * 26) + 75; // 75% - 100%
+
+          db.parejas[idPareja] = {
+            u1: prop.deJid,
+            u2: autorJid,
+            fechaBoda: Date.now(),
+            afinidad,
+            regalos: 0
+          };
+          guardarDbCasamiento(db);
+
+          await sock.sendMessage(from, {
+            text:
+              `🎉💍 *¡RECIÉN CASADOS!* 💍🎉\n\n` +
+              `❤️ @${k1} y @${k2} ahora están oficialmente casados.\n` +
+              `💖 *Compatibilidad:* ${afinidad}%\n` +
+              `📅 *Fecha:* ${new Date().toLocaleDateString('es-PY')}\n\n` +
+              `_¡Que vivan los novios!_ 🥂`,
+            mentions: [prop.deJid, autorJid]
+          }, { quoted: msg });
+          continue;
+        }
+
+        else if (command === 'rechazar') {
+          limpiarPropuestasExpiradas();
+          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
+          const autorKey = jidCasamientoBase(autorJid);
+          const prop = propuestasMatrimonio.get(autorKey);
+
+          if (!prop || prop.expira <= Date.now()) {
+            await reply('❌ No tienes ninguna propuesta de matrimonio pendiente.');
+            continue;
+          }
+
+          propuestasMatrimonio.delete(autorKey);
+          await sock.sendMessage(from, {
+            text: `💔 @${autorKey} ha rechazado la propuesta de matrimonio de @${jidCasamientoBase(prop.deJid)}.`,
+            mentions: [autorJid, prop.deJid]
+          }, { quoted: msg });
+          continue;
+        }
+
+        else if (command === 'divorciar' || command === 'divorcio') {
+          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
+          const autorKey = jidCasamientoBase(autorJid);
+          const db = getDbCasamiento();
+          const actual = buscarParejaDe(db, autorJid);
+
+          if (!actual) {
+            await reply('❌ No estás casado/a actualmente.');
+            continue;
+          }
+
+          const compKey = jidCasamientoBase(actual.companeroJid);
+          delete db.parejas[actual.idPareja];
+          guardarDbCasamiento(db);
+
+          await sock.sendMessage(from, {
+            text: `📄💔 @${autorKey} y @${compKey} se han divorciado.`,
+            mentions: [autorJid, actual.companeroJid]
+          }, { quoted: msg });
+          continue;
+        }
+
+        else if (command === 'matrimonio' || command === 'aniversario') {
+          const objetivoJid = obtenerUsuarioObjetivo(msg, contenido, args) ||
+            (msg.key.participantAlt || msg.key.participant || msg.key.remoteJid);
+          const objKey = jidCasamientoBase(objetivoJid);
+          const db = getDbCasamiento();
+          const actual = buscarParejaDe(db, objetivoJid);
+
+          if (!actual) {
+            await reply(` одиноко/a 🍃 @${objKey} no está casado/a actualmente.`);
+            continue;
+          }
+
+          const compKey = jidCasamientoBase(actual.companeroJid);
+          const tiempoMs = Date.now() - (actual.pareja.fechaBoda || Date.now());
+          const fechaTxt = new Date(actual.pareja.fechaBoda || Date.now()).toLocaleDateString('es-PY');
+
+          await sock.sendMessage(from, {
+            text:
+              `💍 *ESTADO CIVIL*\n\n` +
+              `• *Pareja:* @${objKey} ❤️ @${compKey}\n` +
+              `• *Fecha de boda:* ${fechaTxt}\n` +
+              `• *Tiempo juntos:* ${formatearTiempoRestante(tiempoMs)}\n` +
+              `• *Compatibilidad:* ${actual.pareja.afinidad ?? 100}%\n` +
+              `• *Regalos enviados:* ${actual.pareja.regalos || 0}`,
+            mentions: [objetivoJid, actual.companeroJid]
+          }, { quoted: msg });
+          continue;
+        }
+
+        else if (command === 'regalar') {
+          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
+          const autorKey = jidCasamientoBase(autorJid);
+          const db = getDbCasamiento();
+          const actual = buscarParejaDe(db, autorJid);
+
+          if (!actual) {
+            await reply('❌ Necesitas estar casado/a para enviar un regalo a tu pareja.');
+            continue;
+          }
+
+          const detalle = q.trim() || '💐 Un ramo de flores y chocolates';
+          actual.pareja.regalos = (actual.pareja.regalos || 0) + 1;
+          guardarDbCasamiento(db);
+
+          await sock.sendMessage(from, {
+            text:
+              `🎁 *¡REGALO DE PAREJA!* 🎁\n\n` +
+              `@${autorKey} le regaló a @${jidCasamientoBase(actual.companeroJid)}:\n` +
+              `✨ *${detalle}*\n` +
+              `💝 Total de regalos: *${actual.pareja.regalos}*`,
+            mentions: [autorJid, actual.companeroJid]
+          }, { quoted: msg });
+          continue;
+        }
+
+        else if (command === 'casados' || command === 'parejas') {
+          const db = getDbCasamiento();
+          const lista = Object.values(db.parejas || {});
+          if (!lista.length) {
+            await reply('💍 No hay parejas casadas registradas todavía. ¡Usa `!casar @usuario`!');
+            continue;
+          }
+
+          const menciones = [];
+          const lineas = lista.slice(0, 20).map((p, i) => {
+            const a = jidCasamientoBase(p.u1);
+            const b = jidCasamientoBase(p.u2);
+            if (p.u1) menciones.push(p.u1);
+            if (p.u2) menciones.push(p.u2);
+            const f = new Date(p.fechaBoda || Date.now()).toLocaleDateString('es-PY');
+            return `*${i + 1}.* @${a} ❤️ @${b} — _desde ${f}_`;
+          });
+
+          await sock.sendMessage(from, {
+            text: `💍 *PAREJAS CASADAS (${lista.length})*\n\n${lineas.join('\n')}`,
+            mentions: menciones
+          }, { quoted: msg });
+          continue;
+        }
+        else if (command === 'mi-saiyajin') {
           const res = await fetch('https://dragonball-api.com/api/characters');
           const json = await res.json();
           const saiyans = (json.items || []).filter((c) => c.race === 'Saiyan');
@@ -2594,9 +2917,9 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!que-hacer*',
               '*!elegir* <op1 | op2 | op3>',
               '*!duelo* <@usuario> [apuesta] / *!comprarbotiquin* / *!armas* / *!equipar* / *!equipo*',
-              '*!clanes* / *!crear-clan* / *!unir-clan* / *!salir-clan* / *!borrar-clan* / *!clan-guerra*'
+              '*!clan* <nombre> / *!clanes* / *!clan-unirse* <nombre> / *!guerra-clan* <nombre> / *!mi-clan* / *!clan-salir*'
             ]) +
-           
+
             seccion('⚔️  𝗔𝗖𝗖𝗜𝗢𝗡𝗘𝗦', [
               '*!insultar* <@usuario>',
               '*!bofetada* <@usuario>',
@@ -2637,7 +2960,36 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!correr*',
               '*!tonto* <@usuario>',
               '*!probably* <@usuario>',
-              '*!traicionar* / *!espiar* / *!amenazar* / *!retar* / *!robar-turno* / *!celar* / *!ignorar* <@usuario>',
+              '*!asustarse* <@usuario>',
+              '*!celebrar* <@usuario>',
+              '*!confundido* <@usuario>',
+              '*!estresado* <@usuario>',
+              '*!feliz* <@usuario>',
+              '*!golpear* <@usuario>',
+              '*!ignorar* <@usuario>',
+              '*!intentar* <@usuario>',
+              '*!invitar* <@usuario>',
+              '*!lamer* <@usuario>',
+              '*!morir* <@usuario>',
+              '*!moverse* <@usuario>',
+              '*!nervioso* <@usuario>',
+              '*!observar* <@usuario>',
+              '*!ofrecer* <@usuario>',
+              '*!pelear* <@usuario>',
+              '*!perseguir* <@usuario>',
+              '*!presumir* <@usuario>',
+              '*!proteger* <@usuario>',
+              '*!rechazar* <@usuario>',
+              '*!rescatar* <@usuario>',
+              '*!revivir* <@usuario>',
+              '*!robar* <@usuario>',
+              '*!salto* <@usuario>',
+              '*!suspirar* <@usuario>',
+              '*!temblar* <@usuario>',
+              '*!traicionar* <@usuario>',
+              '*!animar* <@usuario>',
+              '*!ganar* <@usuario>',
+              '*!espiar* / *!amenazar* / *!retar* / *!robar-turno* / *!celar* <@usuario>',
               '*!provocar* / *!culpar* / *!exponer* / *!desafiar* / *!chantajear* / *!abducir* / *!congelar* <@usuario>',
               '*!hipnotizar* / *!invocar* / *!maldecir* / *!bendecir* / *!coronar* / *!destronar* <@usuario>'
             ]) +
@@ -2798,7 +3150,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!cname* <nombre>',
               '*!crear-comando* <nombre> <1-5 sentencias>'
             ]) +
-          
+
             seccion('⚡  𝗖𝗢𝗠𝗔𝗡𝗗𝗢𝗦 𝗘𝗫𝗧𝗥𝗔 (1–20 · AUDIO/VIDEO/IMG)', [
               '*!ocr* (texto en imagen)',
               '*!removebg* (quitar fondo)',
@@ -2872,6 +3224,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             console.error('[menu media]:', e.message);
             await sock.sendMessage(from, { text: encabezado });
           }
+
         } else if(command === "reporte")
         {
           if (!q) {
