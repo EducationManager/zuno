@@ -655,8 +655,8 @@ module.exports = function crearExtras({ leerDoc, guardarDoc, numDe, OWNER_NUM, P
     ext.recordatorios = ext.recordatorios.filter((x) => x !== r); guardarExt();
     await c.reply('🗑️ Recordatorio eliminado.');
   });
-
-  // ── Punto de entrada de comandos ──
+require('./anime.js')({ alias, syncUserCampos, guardarEcoAhora, darXp, leerDoc, guardarDoc, fmt, pick, tiempo, MONEDA, PREFIX, numDe, nombreDe, OWNER_NUM });
+  // ── Punto de 
   async function comando({ sock, msg, from, command, args, q, reply, contenido, esOwner, esOwnerGlobal, botId }) {
     const fn = C[command];
     if (!fn) return false;
