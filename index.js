@@ -4283,6 +4283,19 @@ if (command === 'setmenu' || command === 'resetmenu') {
                 }
               });
 
+            } 
+            else if (command === "edit")
+            {
+             
+              const ctxEdit = contenido.extendedTextMessage?.contextInfo
+              const mensajes = ctxEdit
+              if(!ctxEdit.stanzaId)
+              {
+                await reply("Debes responder al mensaje que quieras editar(solo mensajes del bot).")
+                continue
+              }
+              await sock.sendMessage(from, {text: q, edit: mensajes.key})
+
             } else if (command === 'link') {
               const code = await sock.groupInviteCode(from)
               await reply(`🔗 *Enlace del grupo:*\nhttps://chat.whatsapp.com/${code}`);
