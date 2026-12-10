@@ -2669,6 +2669,20 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!recordar* <10m | 1h30m> <texto>',
               '*!recordatorios* / *!borrarrecordatorio* <número>'
             ]) +
+            seccion('🎌  𝗔𝗡𝗜𝗠𝗘 𝗬 𝗚𝗔𝗖𝗛𝗔', [
+              '*!gacha* / *!gacha10* / *!gachagratis*',
+              '*!coleccion* [@usuario] [página]',
+              '*!verpj* / *!favpj* <nombre>',
+              '*!vendergacha* <nombre|repetidos> [cantidad|all]',
+              '*!regalarpj* <@usuario> <nombre>',
+              '*!intercambiarpj* <@usuario> <mío> | <suyo>',
+              '*!aceptarpj* / *!rechazarpj*',
+              '*!banner* / *!gachainfo* / *!gachaperfil* / *!topgacha*',
+              '*!anime* / *!manga* / *!personaje* <nombre>',
+              '*!topanime* / *!topmanga* [airing|popular|favoritos|proximos]',
+              '*!temporada* / *!animealeatorio*',
+              '*!waifu* / *!neko* / *!husbando* / *!shinobu* / *!megumin*'
+            ]) +
             seccion('⬇️  𝗗𝗘𝗦𝗖𝗔𝗥𝗚𝗔𝗦', [
               '*!play* <canción> (busca en TikTok y manda MP3)',
               '*!tiktoks* <búsqueda>',
@@ -3154,7 +3168,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
         
         } else if (command === 'play' || command === 'spotify') {
-          const m_sg = await sock.sendMessage(from, { text: "⏳ Buscando canción ⏳"}, {quoted: msg})
+          const reaccionar = (emoji) => sock.sendMessage(from, { react: { text: emoji, key: msg.key } }).catch(() => {});
           try {
             const consulta = (q || obtenerTextoCitado(contenido)).trim();
             if (!consulta) {
@@ -3162,20 +3176,20 @@ if (command === 'setmenu' || command === 'resetmenu') {
               continue;
             }
 
-            
+            await reaccionar('🔎');
             const { mp3, titulo, preview } = await obtenerCancion(consulta);
 
-            if (preview) await sock.sendMessage(from, {text: `ℹ️ Solo encontré una vista previa de 30 s de *${titulo}*.`, edit: m_sg.key});
+            if (preview) await reply(`ℹ️ Solo encontré una vista previa de 30 s de *${titulo}*.`);
             await sock.sendMessage(from, {
               audio: mp3,
               mimetype: 'audio/mpeg',
               ptt: false,
               fileName: `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`
             }, { quoted: msg });
-            sock.sendMessage(from, {text: "✅ La cancion fue encontrada", edit: m_sg.key})
+            await reaccionar('✅');
           } catch (e) {
             console.error(`[${command}]:`, e);
-            sock.sendMessage(from, {text: `❌ La cancion no fue encontrada`, edit: m_sg.key})
+            await reaccionar('❌');
             await reply('❌ No encontré esa canción. Prueba con otro nombre o agrega el artista (ej: `!play medusa funk dj`).');
           }
         }
@@ -3193,8 +3207,53 @@ if (command === 'setmenu' || command === 'resetmenu') {
               sock.sendMessage(from, {image: {url: api}, caption:'⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu imagen ha sido generada.' }, {quoted:msg})
           } catch(unhandledRejection)
           {
-            reply("*_🛠️ HERRAMIENTAS_* \n\nAlgo falló al generar la imagen-")
-          }        
+            reply("⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nAlgo falló al generar la imagen-")
+          }
+
+          }
+           else if (command === 'traducir' || command === 'tr') {
+            try {
+              const idiomaDestino = (args[0] || '').toLowerCase();
+              const ctx =
+                contenido.extendedTextMessage?.contextInfo ||
+                Object.values(contenido).find((v) => v && typeof v === 'object' && v.contextInfo)?.contextInfo;
+              const citado = ctx?.quotedMessage
+                ? (normalizeMessageContent(ctx.quotedMessage) || ctx.quotedMessage)
+                : null;
+              const textoCitado =
+                citado?.conversation ||
+                citado?.extendedTextMessage?.text ||
+                citado?.imageMessage?.caption ||
+                citado?.videoMessage?.caption ||
+                '';
+
+              const textoATraducir = args.slice(1).join(' ').trim() || textoCitado.trim();
+
+              if (!idiomaDestino || !textoATraducir) {
+                await reply('🌐 Usa: `!traducir <idioma> <texto>` o responde a un mensaje con `!traducir en` (ej: `es`, `en`, `pt`, `fr`, `ja`).');
+                continue;
+              }
+
+              const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(idiomaDestino)}&dt=t&q=${encodeURIComponent(textoATraducir)}`;
+              const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+              const data = await res.json();
+              const traduccion = Array.isArray(data?.[0])
+                ? data[0].map((parte) => parte?.[0] || '').join('')
+                : '';
+              const idiomaDetectado = data?.[2] || 'auto';
+
+              if (!traduccion) {
+                await reply('❌ No pude traducir ese texto.');
+                continue;
+              }
+
+              await reply(`🌐 *Traducción (${idiomaDetectado} → ${idiomaDestino})*\n\n${traduccion}`);
+            } catch (e) {
+              console.error('[traducir]:', e);
+              await reply(`❌ Error al traducir: ${e.message || 'error desconocido'}`);
+            }
 
           } else if (command === 'clima') {
             try {
@@ -4282,19 +4341,6 @@ if (command === 'setmenu' || command === 'resetmenu') {
                   participant: ctxDel.participant
                 }
               });
-
-            } 
-            else if (command === "edit")
-            {
-             
-              const ctxEdit = contenido.extendedTextMessage?.contextInfo
-              const mensajes = ctxEdit
-              if(!ctxEdit.stanzaId)
-              {
-                await reply("Debes responder al mensaje que quieras editar(solo mensajes del bot).")
-                continue
-              }
-              await sock.sendMessage(from, {text: q, edit: mensajes.key})
 
             } else if (command === 'link') {
               const code = await sock.groupInviteCode(from)
