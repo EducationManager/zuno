@@ -3053,6 +3053,15 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!nosound* / *!sinaudio* (quita el audio a un sticker)',
               '*!qr-generate* <texto>'
             ]) +
+            seccion('💍  𝗖𝗔𝗦𝗔𝗠𝗜𝗘𝗡𝗧𝗢', [
+              '*!casar* <@usuario> (proponer matrimonio)',
+              '*!aceptar* / *!rechazar* (responder propuesta)',
+              '*!pareja* [@usuario] (ver estado civil y tiempo juntos)',
+              '*!regalar* [detalle] (enviar un regalo a tu pareja)',
+              '*!divorciar* (separarse)',
+              '*!casados* (lista de parejas casadas)'
+            ]) +
+
             seccion('🔍  𝗕𝗨́𝗦𝗤𝗨𝗘𝗗𝗔𝗦', [
               '*!gsearch* <búsqueda en Google>',
               '*!google* / *!buscar* <búsqueda>',
