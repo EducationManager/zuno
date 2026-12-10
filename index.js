@@ -2472,7 +2472,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             text:
               `💒 *¡PROPUESTA DE MATRIMONIO!* 💍\n\n` +
               `💘 @${autorKey} le pide matrimonio a @${objetivoKey}!\n\n` +
-              `• Responde con *!aceptar* para decir *¡Sí, acepto!*\n` +
+              `• Responde con *!acepto* para decir *¡Sí, acepto!*\n` +
               `• Responde con *!rechazar* para declinar.\n` +
               `⏱️ _Tienes 2 minutos para responder._`,
             mentions: [autorJid, objetivoJid]
@@ -2480,7 +2480,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           continue;
         }
 
-        else if (command === 'aceptar') {
+        else if (command === 'acepto') {
           limpiarPropuestasExpiradas();
           const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
           const autorKey = jidCasamientoBase(autorJid);
