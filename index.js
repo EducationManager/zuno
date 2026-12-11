@@ -92,6 +92,96 @@ let mongoDb = null;
 const cacheDocs = {};   // nombre -> objeto en memoria (lectura síncrona)
 const colaDocs = {};    // nombre -> promesa, para guardar en orden
 
+
+const execFileAsync = promisify(execFile);
+
+const ytDlpMod = (() => {
+  try { return require('yt-dlp-exec'); } catch { return null; }
+})();
+
+const YTDLP_BIN =
+  process.env.YTDLP_PATH ||
+  (ytDlpMod?.path && fs.existsSync(ytDlpMod.path) ? ytDlpMod.path : 'yt-dlp');
+
+function limpiarNombreArchivo(nombre, fallback = 'archivo') {
+  const limpio = String(nombre || fallback)
+    .replace(/[\\/:*?"<>|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return limpio || fallback;
+}
+
+async function ejecutarYtDlpArchivo(url, { modo = 'video', extraArgs = [] } = {}) {
+  const limpioUrl = String(url || '').trim();
+  if (!limpioUrl) throw new Error('Debes enviar un enlace válido.');
+
+  const id = `${Date.now()}_${Math.floor(Math.random() * 100000)}`;
+  const tmpDir = path.join(os.tmpdir(), `dl_${modo}_${id}`);
+  await fsp.mkdir(tmpDir, { recursive: true });
+
+  try {
+    let titulo = 'descarga';
+    try {
+      const { stdout } = await execFileAsync(
+        YTDLP_BIN,
+        ['--no-playlist', '--no-warnings', '--print', '%(title)s', limpioUrl],
+        { timeout: 35000, maxBuffer: 4 * 1024 * 1024 }
+      );
+      const linea = String(stdout || '').split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+      if (linea) titulo = limpiarNombreArchivo(linea);
+    } catch {}
+
+    const args =
+      modo === 'mp3'
+        ? [
+            '--no-playlist',
+            '--no-warnings',
+            '-f', 'bestaudio/best',
+            '-x',
+            '--audio-format', 'mp3',
+            '--audio-quality', '128K',
+            '--ffmpeg-location', FFMPEG_BIN,
+            ...extraArgs,
+            '-o', path.join(tmpDir, 'out.%(ext)s'),
+            limpioUrl
+          ]
+        : [
+            '--no-playlist',
+            '--no-warnings',
+            '-f', 'bv*+ba/b',
+            '--merge-output-format', 'mp4',
+            '--ffmpeg-location', FFMPEG_BIN,
+            ...extraArgs,
+            '-o', path.join(tmpDir, 'out.%(ext)s'),
+            limpioUrl
+          ];
+
+    await execFileAsync(YTDLP_BIN, args, {
+      timeout: 150000,
+      maxBuffer: 15 * 1024 * 1024
+    });
+
+    const archivos = await fsp.readdir(tmpDir);
+    const destino = archivos.find((f) => !f.endsWith('.part') && !f.endsWith('.ytdl'));
+    if (!destino) {
+      throw new Error(`No se generó ningún archivo (archivos: ${archivos.join(', ') || 'ninguno'})`);
+    }
+
+    const fullPath = path.join(tmpDir, destino);
+    const buffer = await fsp.readFile(fullPath);
+    if (!buffer || buffer.length < 1000) {
+      throw new Error('El archivo descargado está vacío o incompleto');
+    }
+
+    return { buffer, titulo, archivoNombre: `${titulo}${path.extname(destino) || (modo === 'mp3' ? '.mp3' : '.mp4')}` };
+  } catch (err) {
+    const detalle = err?.stderr ? String(err.stderr).trim().slice(-400) : err.message;
+    throw new Error(detalle || 'Falló yt-dlp');
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+}
 async function conectarMongo() {
   if (!MONGODB_URI) {
     console.warn('⚠️ MONGODB_URI no está definida: se guarda en archivos locales (en Render se pierden al reiniciar).');
@@ -154,6 +244,35 @@ async function buscarPrimerVideoTikTok(consulta) {
   }
 
   return `https://www.tiktok.com/@${autor}/video/${videoId}`;
+}
+// 1) Instagram (Reels, Posts de video, IGTV)
+async function descargarInstagram(url) {
+  if (!/instagram\.com/i.test(url)) throw new Error('El enlace no es de Instagram.');
+  return ejecutarYtDlpArchivo(url, { modo: 'video' });
+}
+
+// 2) Facebook (Videos, Reels, Watch)
+async function descargarFacebook(url) {
+  if (!/(facebook\.com|fb\.watch)/i.test(url)) throw new Error('El enlace no es de Facebook.');
+  return ejecutarYtDlpArchivo(url, { modo: 'video' });
+}
+
+// 3) X / Twitter (Videos y clips)
+async function descargarX(url) {
+  if (!/(x\.com|twitter\.com)/i.test(url)) throw new Error('El enlace no es de X/Twitter.');
+  return ejecutarYtDlpArchivo(url, { modo: 'video' });
+}
+
+// 4) TikTok (Video sin pasar por buscador web)
+async function descargarTikTokYtDlp(url) {
+  if (!/tiktok\.com/i.test(url)) throw new Error('El enlace no es de TikTok.');
+  return ejecutarYtDlpArchivo(url, { modo: 'video' });
+}
+
+// 5) Audio MP3 universal (cualquier enlace soportado por yt-dlp: YouTube, IG, FB, X, SoundCloud, etc.)
+async function descargarAudioUniversal(url) {
+  if (!/^https?:\/\//i.test(url)) throw new Error('Envía un enlace HTTP/HTTPS válido.');
+  return ejecutarYtDlpArchivo(url, { modo: 'mp3' });
 }
 // Documentos JSON (datos, tratos, numero). Se guardan como texto para evitar problemas con claves con "." (JIDs)
 async function cargarDoc(nombre, porDefecto) {
@@ -484,123 +603,8 @@ async function ttDesdeTikwm(url) {
   throw ultimo;
 }
 
-// Proveedor 2: la propia página de TikTok (datos embebidos), como hace yt-dlp
-function parsearPaginaTikTok(html) {
-  const m = html.match(/<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/);
-  if (!m) throw new Error('la página no trae datos (posible bloqueo o captcha)');
-  const det = JSON.parse(m[1])?.__DEFAULT_SCOPE__?.['webapp.video-detail'];
-  const item = det?.itemInfo?.itemStruct;
-  if (!item) throw new Error(`sin datos del video (statusCode ${det?.statusCode ?? 'n/a'}${det?.statusMsg ? ' ' + det.statusMsg : ''})`);
-  const v = item.video || {};
-  const autor = typeof item.author === 'object' && item.author ? item.author : { uniqueId: item.author };
-  return {
-    title: item.desc,
-    author: { nickname: autor.nickname, unique_id: autor.uniqueId },
-    share_count: item.stats?.shareCount ?? 0,
-    comment_count: item.stats?.commentCount ?? 0,
-    download_count: item.stats?.collectCount ?? 0,
-    region: item.locationCreated || 'Desconocido',
-    fotos: (item.imagePost?.images || []).map((i) => i?.imageURL?.urlList?.[0]).filter(Boolean),
-    videoUrl: v.playAddr || v.downloadAddr || v.bitrateInfo?.find((b) => b?.PlayAddr?.UrlList?.[0])?.PlayAddr?.UrlList?.[0] || null
-  };
-}
-const cookiesDe = (res) => (res.headers.getSetCookie?.() || []).map((c) => c.split(';')[0]).join('; ');
 
-async function ttDirecto(url) {
-  const hdr = { 'User-Agent': UA_NAV, 'Accept-Language': 'en-US,en;q=0.9', Accept: 'text/html,application/xhtml+xml' };
-  const pedir = (u) => fetch(u, { headers: hdr, redirect: 'follow', signal: AbortSignal.timeout(30000) });
-  let res = await pedir(url);
-  let cookies = cookiesDe(res);
-  let info;
-  try { info = parsearPaginaTikTok(await res.text()); }
-  catch (e) {
-    const id = (res.url.match(/\/(?:video|photo)\/(\d+)/) || [])[1];
-    if (!id) throw e;
-    res = await pedir(`https://www.tiktok.com/@_/video/${id}`);
-    cookies = cookiesDe(res);
-    info = parsearPaginaTikTok(await res.text());
-  }
-  const dl = { Referer: 'https://www.tiktok.com/', Cookie: cookies };
-  const r = { ...info, images: [], videoBuffer: null };
-  delete r.fotos; delete r.videoUrl;
-  if (info.fotos.length) {
-    r.images = await Promise.all(info.fotos.map((u) => descargarBuffer(u, dl).catch(() => ({ url: u }))));
-    return r;
-  }
-  if (!info.videoUrl) throw new Error('la página no trae la URL del video');
-  r.videoBuffer = await descargarBuffer(info.videoUrl, dl);
-  return r;
-}
 
-// Proveedor 3: yt-dlp (solo si está instalado en el servidor)
-const ytDlpExecMod = (() => {
-  try { return require('yt-dlp-exec'); } catch { return null; }
-})();
-
-const YTDLP_BIN =
-  process.env.YTDLP_PATH ||
-  (ytDlpExecMod?.path && fs.existsSync(ytDlpExecMod.path) ? ytDlpExecMod.path : 'yt-dlp');
-
-async function descargarMp3YtDlp(consulta) {
-  const query = String(consulta || '').trim();
-  if (!query) throw new Error('Escribe el nombre de la canción.');
-
-  const id = `${Date.now()}_${Math.floor(Math.random() * 100000)}`;
-  const tmpDir = path.join(os.tmpdir(), `ytdlp_${id}`);
-  const outTemplate = path.join(tmpDir, 'track.%(ext)s');
-
-  await fsp.mkdir(tmpDir, { recursive: true });
-
-  try {
-    // 1) Obtener título sin romper si no devuelve JSON válido
-    let titulo = query;
-    try {
-      const { stdout } = await execFileAsync(
-        YTDLP_BIN,
-        ['--no-playlist', '--no-warnings', '--print', '%(title)s', `ytsearch1:${query}`],
-        { timeout: 30000, maxBuffer: 4 * 1024 * 1024 }
-      );
-      const limpio = String(stdout || '').split(/\r?\n/).map((s) => s.trim()).find(Boolean);
-      if (limpio) titulo = limpio.slice(0, 80);
-    } catch {}
-
-    // 2) Descargar y extraer audio completo a MP3 usando FFMPEG_BIN
-    await execFileAsync(
-      YTDLP_BIN,
-      [
-        '--no-playlist',
-        '--no-warnings',
-        '-f', 'bestaudio/best',
-        '-x',
-        '--audio-format', 'mp3',
-        '--audio-quality', '128K',
-        '--ffmpeg-location', FFMPEG_BIN,
-        '-o', outTemplate,
-        `ytsearch1:${query}`
-      ],
-      { timeout: 120000, maxBuffer: 12 * 1024 * 1024 }
-    );
-
-    const archivos = await fsp.readdir(tmpDir);
-    const mp3Name = archivos.find((f) => f.toLowerCase().endsWith('.mp3'));
-    if (!mp3Name) {
-      throw new Error(`yt-dlp terminó pero no dejó .mp3 (archivos: ${archivos.join(', ') || 'ninguno'})`);
-    }
-
-    const mp3Path = path.join(tmpDir, mp3Name);
-    const mp3 = await fsp.readFile(mp3Path);
-    if (!mp3 || mp3.length < 5000) {
-      throw new Error('El archivo MP3 generado está vacío o incompleto');
-    }
-
-    return { mp3, titulo };
-  } catch (err) {
-    const detalle = err?.stderr ? String(err.stderr).trim().slice(-400) : err.message;
-    throw new Error(detalle || 'Error ejecutando yt-dlp');
-  } finally {
-    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
-  }
-}
 async function mediaBufferAMp3(buffer) {
   const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
   const entrada = path.join(os.tmpdir(), `tt_aud_in_${id}`);
@@ -635,89 +639,7 @@ async function mediaBufferAMp3(buffer) {
   }
 }
 
-const ytDlpExec = (() => {
-  try { return require('yt-dlp-exec'); } catch { return null; }
-})();
 
-function parseJsonSeguro(raw) {
-  const txt = String(raw ?? '').trim();
-  if (!txt || txt === 'undefined' || txt === 'null') {
-    throw new Error('Respuesta vacía o no-JSON');
-  }
-  return JSON.parse(txt);
-}
-
-async function obtenerCancionReal(consulta) {
-  const query = String(consulta || '').trim();
-  if (!query) throw new Error('Consulta vacía');
-
-  const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
-  const tmpDir = path.join(os.tmpdir(), `play_mp3_${id}`);
-  const outMp3 = path.join(tmpDir, 'track.mp3');
-  await fsp.mkdir(tmpDir, { recursive: true });
-
-  try {
-    let titulo = query;
-
-    if (ytDlpExec) {
-      // 1) Obtener título sin romper si devuelve vacío
-      try {
-        const metaRaw = await ytDlpExec(`ytsearch1:${query}`, {
-          dumpSingleJson: true,
-          noPlaylist: true,
-          noWarnings: true
-        });
-        const metaObj = typeof metaRaw === 'string' ? parseJsonSeguro(metaRaw) : metaRaw;
-        const first = Array.isArray(metaObj?.entries) ? metaObj.entries[0] : metaObj;
-        if (first?.title) titulo = String(first.title).trim().slice(0, 80);
-      } catch {}
-
-      // 2) Descargar y convertir directo a MP3 usando FFMPEG_BIN
-      await ytDlpExec(`ytsearch1:${query}`, {
-        extractAudio: true,
-        audioFormat: 'mp3',
-        audioQuality: '128K',
-        noPlaylist: true,
-        ffmpegLocation: FFMPEG_BIN,
-        output: path.join(tmpDir, 'track.%(ext)s')
-      });
-    } else {
-      // Respaldo si no instalaste yt-dlp-exec: invocar binario yt-dlp del sistema
-      await execFileAsync(
-        'yt-dlp',
-        [
-          '--no-playlist',
-          '-x',
-          '--audio-format', 'mp3',
-          '--audio-quality', '128K',
-          '--ffmpeg-location', FFMPEG_BIN,
-          '-o', path.join(tmpDir, 'track.%(ext)s'),
-          `ytsearch1:${query}`
-        ],
-        { timeout: 120000, maxBuffer: 10 * 1024 * 1024 }
-      );
-    }
-
-    // Buscar el archivo generado (a veces queda con otro nombre si yt-dlp ajusta extensión)
-    const archivos = await fsp.readdir(tmpDir);
-    const generado = archivos.find((f) => f.endsWith('.mp3'))
-      ? path.join(tmpDir, archivos.find((f) => f.endsWith('.mp3')))
-      : null;
-
-    if (!generado || !fs.existsSync(generado)) {
-      throw new Error('No se generó el MP3');
-    }
-
-    const mp3 = await fsp.readFile(generado);
-    if (!mp3 || mp3.length < 5000) {
-      throw new Error('El archivo MP3 salió vacío');
-    }
-
-    return { mp3, titulo };
-  } finally {
-    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
-  }
-}
 
 
 // Antes se recodificaba SIEMPRE con libx264 (muy lento en Render). Ahora, si el video ya es H.264
@@ -4843,7 +4765,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
                   await reply(`❌ Error al ejecutar \`!${command}\`: ${e.message}`);
                 }
               
-      } else if (command === 'borrar-comando') {
+          } else if (command === 'borrar-comando') {
           if (!esOwner) {
             await reply('❌ Solo el dueño del bot puede borrar comandos dinámicos.');
             continue;
@@ -4881,6 +4803,76 @@ if (command === 'setmenu' || command === 'resetmenu') {
           }
 
           await reply(`🧩 *Comandos custom (${cmds.length}):*\n` + cmds.map((c) => `• !${c}`).join('\n'));
+        
+          } else if (command === 'ig' || command === 'instagram') {
+          const url = (q || obtenerTextoCitado(contenido)).trim();
+          if (!url) { await reply(`📥 Usa: \`!${command} <enlace de Instagram>\``); continue; }
+          const m = await sock.sendMessage(from, { text: '⏳ Descargando de Instagram...' }, { quoted: msg });
+          try {
+            const { buffer, titulo, archivoNombre } = await descargarInstagram(url);
+            await sock.sendMessage(from, { text: `✅ *${titulo}*`, edit: m.key });
+            await sock.sendMessage(from, { video: buffer, mimetype: 'video/mp4', fileName: archivoNombre }, { quoted: msg });
+          } catch (e) {
+            await sock.sendMessage(from, { text: '❌ Error en Instagram', edit: m.key });
+            await reply(`❌ ${e.message}`);
+          }
+          continue;
+
+        } else if (command === 'fb' || command === 'facebook') {
+          const url = (q || obtenerTextoCitado(contenido)).trim();
+          if (!url) { await reply(`📥 Usa: \`!${command} <enlace de Facebook>\``); continue; }
+          const m = await sock.sendMessage(from, { text: '⏳ Descargando de Facebook...' }, { quoted: msg });
+          try {
+            const { buffer, titulo, archivoNombre } = await descargarFacebook(url);
+            await sock.sendMessage(from, { text: `✅ *${titulo}*`, edit: m.key });
+            await sock.sendMessage(from, { video: buffer, mimetype: 'video/mp4', fileName: archivoNombre }, { quoted: msg });
+          } catch (e) {
+            await sock.sendMessage(from, { text: '❌ Error en Facebook', edit: m.key });
+            await reply(`❌ ${e.message}`);
+          }
+          continue;
+
+        } else if (command === 'x' || command === 'twitter') {
+          const url = (q || obtenerTextoCitado(contenido)).trim();
+          if (!url) { await reply(`📥 Usa: \`!${command} <enlace de X/Twitter>\``); continue; }
+          const m = await sock.sendMessage(from, { text: '⏳ Descargando de X...' }, { quoted: msg });
+          try {
+            const { buffer, titulo, archivoNombre } = await descargarX(url);
+            await sock.sendMessage(from, { text: `✅ *${titulo}*`, edit: m.key });
+            await sock.sendMessage(from, { video: buffer, mimetype: 'video/mp4', fileName: archivoNombre }, { quoted: msg });
+          } catch (e) {
+            await sock.sendMessage(from, { text: '❌ Error en X', edit: m.key });
+            await reply(`❌ ${e.message}`);
+          }
+          continue;
+
+        } else if (command === 'ttdl' || command === 'tiktokdl') {
+          const url = (q || obtenerTextoCitado(contenido)).trim();
+          if (!url) { await reply(`📥 Usa: \`!${command} <enlace de TikTok>\``); continue; }
+          const m = await sock.sendMessage(from, { text: '⏳ Descargando de TikTok...' }, { quoted: msg });
+          try {
+            const { buffer, titulo, archivoNombre } = await descargarTikTokYtDlp(url);
+            await sock.sendMessage(from, { text: `✅ *${titulo}*`, edit: m.key });
+            await sock.sendMessage(from, { video: buffer, mimetype: 'video/mp4', fileName: archivoNombre }, { quoted: msg });
+          } catch (e) {
+            await sock.sendMessage(from, { text: '❌ Error en TikTok', edit: m.key });
+            await reply(`❌ ${e.message}`);
+          }
+          continue;
+
+        } else if (command === 'mp3' || command === 'audio') {
+          const url = (q || obtenerTextoCitado(contenido)).trim();
+          if (!url) { await reply(`🎧 Usa: \`!${command} <enlace>\``); continue; }
+          const m = await sock.sendMessage(from, { text: '⏳ Extrayendo MP3...' }, { quoted: msg });
+          try {
+            const { buffer, titulo, archivoNombre } = await descargarAudioUniversal(url);
+            await sock.sendMessage(from, { text: `✅ *${titulo}*`, edit: m.key });
+            await sock.sendMessage(from, { audio: buffer, mimetype: 'audio/mpeg', ptt: false, fileName: archivoNombre }, { quoted: msg });
+          } catch (e) {
+            await sock.sendMessage(from, { text: '❌ Error extrayendo MP3', edit: m.key });
+            await reply(`❌ ${e.message}`);
+          }
+          continue;
         }
       else if(command === "reiniciar")
       {
@@ -4918,6 +4910,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
       }
 
     }
+
   })
 }
 
