@@ -423,7 +423,7 @@ module.exports = function crearCommand100({ leerDoc, guardarDoc, numDe, OWNER_NU
       }
 
       // 7. Antitóxico (IA Groq si está disponible; si no, lista de palabras)
-      if (cfg.antitoxico && texto && senderNum !== OWNER_NUM && !msg.key.fromMe) {
+      if (cfg.antitoxico && texto) {
         if (groqClient) {
           const borrado = await moderarToxicoIA({ sock, msg, from, texto, cliente: groqClient });
           if (borrado) {
