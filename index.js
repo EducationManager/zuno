@@ -93,7 +93,7 @@ const cacheDocs = {};   // nombre -> objeto en memoria (lectura síncrona)
 const colaDocs = {};    // nombre -> promesa, para guardar en orden
 
 
-const execFileAsync = promisify(execFile);
+
 
 const ytDlpMod = (() => {
   try { return require('yt-dlp-exec'); } catch { return null; }
