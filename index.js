@@ -505,39 +505,60 @@ async function ttYtDlp(url) {
   }
 }
 async function buscarPrimerVideoTikTok(consulta) {
+  const consultaLimpia = String(consulta || '').trim();
+  if (!consultaLimpia) {
+    throw new Error('La consulta de búsqueda está vacía');
+  }
+
+  const ua = typeof UA_NAV === 'string' && UA_NAV
+    ? UA_NAV
+    : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
   const headers = {
-    'User-Agent': UA_NAV,
+    'User-Agent': ua,
     'Accept-Language': 'es-419,es;q=0.9,en;q=0.8',
     Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Upgrade-Insecure-Requests': '1',
     Referer: 'https://www.tiktok.com/'
   };
 
-  // Intento 1: búsqueda web de TikTok
-  const searchUrl = `https://www.tiktok.com/search/video?q=${encodeURIComponent(consulta)}`;
+  const searchUrl = `https://www.tiktok.com/search/video?q=${encodeURIComponent(consultaLimpia)}`;
   const res = await fetch(searchUrl, {
     headers,
     redirect: 'follow',
     signal: AbortSignal.timeout(20000)
   });
-  if (!res.ok) throw new Error(`Búsqueda TikTok HTTP ${res.status}`);
-  const html = await res.text();
 
-  // Extraer URLs de videos del HTML/JSON embebido
-  const urlsEncontradas = new Set();
-  for (const m of html.matchAll(/https?:\\\/\\\/www\.tiktok\.com\\\/@[^"\\]+\\\/video\\\/\d+/g)) {
-    urlsEncontradas.add(m[0].replace(/\\\//g, '/'));
+  if (!res.ok) {
+    throw new Error(`Búsqueda TikTok HTTP ${res.status}`);
   }
-  for (const m of html.matchAll(/https?:\/\/www\.tiktok\.com\/@[^"'\s]+\/video\/\d+/g)) {
-    urlsEncontradas.add(m[0]);
+
+  const html = (await res.text())
+    .replace(/\\u002F/gi, '/')
+    .replace(/\\\//g, '/');
+
+  const urlsEncontradas = new Set();
+
+  for (const m of html.matchAll(/https?:\/\/(?:www\.|m\.|vm\.)?tiktok\.com\/@[^"'\\s<>]+\/video\/(\d+)/g)) {
+    urlsEncontradas.add(`https://www.tiktok.com/@_/video/${m[1]}`);
+  }
+
+  for (const m of html.matchAll(/\/@[^"'\\s<>]+\/video\/(\d+)/g)) {
+    urlsEncontradas.add(`https://www.tiktok.com/@_/video/${m[1]}`);
   }
 
   const primeraUrl = [...urlsEncontradas][0];
   if (!primeraUrl) {
-    throw new Error('TikTok no devolvió resultados de video (posible bloqueo o captcha)');
+    const posibleBloqueo = /captcha|sec_uid|__pace_details__|slider_verify/i.test(html);
+    throw new Error(
+      posibleBloqueo
+        ? 'TikTok bloqueó la búsqueda o pidió verificación/captcha'
+        : 'TikTok no devolvió enlaces de video en el HTML (la búsqueda requiere JS/sesión)'
+    );
   }
+
   return primeraUrl;
 }
-
 async function mediaBufferAMp3(buffer) {
   const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
   const entrada = path.join(os.tmpdir(), `tt_aud_in_${id}`);
@@ -1334,28 +1355,91 @@ async function obtenerVistaPrevia(consulta) {
 }
 
 // Orquesta todas las fuentes en silencio; solo deja el resumen en la consola del servidor
-async function obtenerCancion(consulta) {
-  const log = [];
-  const probar = async (nombre, fn) => {
-    try { const r = await fn(); log.push(`${nombre}: ok`); return r; }
-    catch (e) { log.push(`${nombre}: ${String(e.message || e).split('\n')[0].slice(0, 120)}`); return null; }
+async function buscarEnItunes(consulta) {
+  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(consulta)}&media=music&entity=song&limit=1`;
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!res.ok) return null;
+  const data = await res.json();
+  const track = data?.results?.[0];
+  if (!track) return null;
+  return {
+    titulo: track.trackName || consulta,
+    artista: track.artistName || '',
+    busquedaLimpia: `${track.artistName || ''} ${track.trackName || consulta}`.trim(),
+    previewUrl: track.previewUrl || null
   };
+}
 
-  let r = await probar('tiktok', () => obtenerAudioTikTok(consulta, true));
+async function descargarAudioCompleto(busquedaLimpia) {
+  // 1) Si tienes yt-dlp instalado en el entorno, extrae audio completo real a MP3
+  try {
+    const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    const outBase = path.join(os.tmpdir(), `song_${id}`);
+    const outMp3 = `${outBase}.mp3`;
+    await execFileAsync(
+      'yt-dlp',
+      [
+        `ytsearch1:${busquedaLimpia}`,
+        '-x',
+        '--audio-format',
+        'mp3',
+        '--audio-quality',
+        '128K',
+        '--no-playlist',
+        '-o',
+        `${outBase}.%(ext)s`
+      ],
+      { timeout: 120000, maxBuffer: 10 * 1024 * 1024 }
+    );
+    if (fs.existsSync(outMp3)) {
+      const buf = await fsp.readFile(outMp3);
+      try { fs.rmSync(outMp3, { force: true }); } catch {}
+      if (buf.length > 5000) return buf;
+    }
+  } catch (e) {
+    console.log('[play yt-dlp fallback]:', e.message);
+  }
 
-  if (!r) {
-    const video = await probar('yt-búsqueda', () => ytBuscar(consulta));
-    if (video && !(video.segundos && video.segundos > PLAY_MAX_SEG)) {
-      const mp3 = await probar('yt-descarga', () => obtenerAudioMp3(video));
-      if (mp3) r = { mp3, titulo: video.titulo || consulta, segundos: video.segundos };
+  // 2) Respaldo vía API pública (si está configurada o disponible)
+  if (process.env.AUDIO_API_URL) {
+    const res = await fetch(`${process.env.AUDIO_API_URL}?q=${encodeURIComponent(busquedaLimpia)}`, {
+      signal: AbortSignal.timeout(25000)
+    });
+    if (res.ok) {
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length > 5000) return buf;
     }
   }
-  if (!r) r = await probar('tiktok-flexible', () => obtenerAudioTikTok(consulta, false));
-  if (!r) r = await probar('vista-previa', () => obtenerVistaPrevia(consulta));
 
-  console.log(`[play] "${consulta}" → ${log.join(' | ')}`);
-  if (!r) throw new Error('sin resultados');
-  return r;
+  return null;
+}
+
+async function obtenerCancion(consulta, { fullOnly = false } = {}) {
+  const meta = await buscarEnItunes(consulta);
+  const termino = meta?.busquedaLimpia || consulta;
+  const titulo = meta?.titulo || consulta;
+
+  const mp3Completo = await descargarAudioCompleto(termino);
+  if (mp3Completo) {
+    return { mp3: mp3Completo, titulo, preview: false };
+  }
+
+  if (fullOnly) {
+    throw new Error('No se pudo obtener la pista completa (solo hay preview disponible).');
+  }
+
+  if (!meta?.previewUrl) {
+    throw new Error('No se encontró canción ni vista previa.');
+  }
+
+  const prevRes = await fetch(meta.previewUrl, { signal: AbortSignal.timeout(15000) });
+  if (!prevRes.ok) throw new Error('Error descargando preview');
+  const rawAudio = Buffer.from(await prevRes.arrayBuffer());
+  const mp3Preview = await mediaBufferAMp3(rawAudio);
+  return { mp3: mp3Preview, titulo, preview: true };
 }
 
 // Texto del mensaje al que se responde (lo usan !play, !mayus, etc.)
