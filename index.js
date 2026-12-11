@@ -106,7 +106,55 @@ async function conectarMongo() {
   await mongoDb.collection('auth').createIndex({ s: 1 });
   console.log('🍃 MongoDB conectado');
 }
+async function buscarPrimerVideoTikTok(consulta) {
+  const consultaLimpia = String(consulta || '').trim();
+  if (!consultaLimpia) {
+    throw new Error('La consulta de búsqueda está vacía');
+  }
 
+  // Búsqueda directa vía API pública de TikWM (evita el bloqueo/JS de tiktok.com/search)
+  const form = new URLSearchParams({
+    keywords: consultaLimpia,
+    count: '5',
+    cursor: '0',
+    web: '1',
+    hd: '1'
+  });
+
+  const res = await fetch('https://www.tikwm.com/api/feed/search', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+      Accept: 'application/json, text/javascript, */*; q=0.01',
+      Origin: 'https://www.tikwm.com',
+      Referer: 'https://www.tikwm.com/'
+    },
+    body: form.toString(),
+    signal: AbortSignal.timeout(20000)
+  });
+
+  if (!res.ok) {
+    throw new Error(`TikWM Search HTTP ${res.status}`);
+  }
+
+  const json = await res.json();
+  const videos = json?.data?.videos;
+
+  if (!Array.isArray(videos) || videos.length === 0) {
+    throw new Error(json?.msg || 'No se encontraron videos en TikTok para esa búsqueda');
+  }
+
+  const primero = videos[0];
+  const videoId = primero.video_id || primero.id;
+  const autor = primero.author?.unique_id || '_';
+
+  if (!videoId) {
+    throw new Error('El resultado de TikTok no trajo ID de video');
+  }
+
+  return `https://www.tiktok.com/@${autor}/video/${videoId}`;
+}
 // Documentos JSON (datos, tratos, numero). Se guardan como texto para evitar problemas con claves con "." (JIDs)
 async function cargarDoc(nombre, porDefecto) {
   let data;
@@ -593,36 +641,62 @@ async function mediaBufferAMp3(buffer) {
   }
 }
 
-async function obtenerMp3DesdeTikTok(consulta) {
-  const urlVideo = await buscarPrimerVideoTikTok(consulta);
-  const info = await obtenerTikTok(urlVideo);
-  if (!info?.videoBuffer) throw new Error('El primer resultado de TikTok no tenía video descargable');
-  const mp3 = await mediaBufferAMp3(info.videoBuffer);
-  const titulo = (info.title || consulta).trim().slice(0, 80) || consulta;
-  return { mp3, titulo, urlVideo };
-}
-async function obtenerTikTok(url) {
-  const errores = [];
-  for (const [nombre, fn] of [['tikwm', ttDesdeTikwm], ['tiktok directo', ttDirecto], ['yt-dlp', ttYtDlp]]) {
-    try {
-      const r = await fn(url);
-      if (!r.images.length && !r.videoBuffer) throw new Error('sin contenido');
-      console.log(`[tiktok] OK con ${nombre}`);
-      return r;
-    } catch (e) {
-      errores.push(`${nombre}: ${e.message}`);
-      console.error(`[tiktok] ${nombre} falló: ${e.message}`);
-    }
+async function obtenerCancionConYtDlp(consulta) {
+  const consultaLimpia = String(consulta || '').trim();
+  if (!consultaLimpia) {
+    throw new Error('Escribe el nombre de la canción.');
   }
-  throw new Error('Todos los proveedores fallaron → ' + errores.join(' | '));
+
+  const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+  const tmpDir = path.join(os.tmpdir(), `yt_play_${id}`);
+  const outTemplate = path.join(tmpDir, 'audio.%(ext)s');
+  const outMp3 = path.join(tmpDir, 'audio.mp3');
+
+  await fsp.mkdir(tmpDir, { recursive: true });
+
+  try {
+    // Obtener título del primer resultado
+    let titulo = consultaLimpia;
+    try {
+      const { stdout: titleOut } = await execFileAsync(
+        'yt-dlp',
+        ['--no-playlist', '--print', '%(title)s', `ytsearch1:${consultaLimpia}`],
+        { timeout: 30000, maxBuffer: 4 * 1024 * 1024 }
+      );
+      const limpio = String(titleOut || '').trim().split('\n')[0]?.trim();
+      if (limpio) titulo = limpio;
+    } catch {}
+
+    // Descargar y extraer audio completo a MP3
+    await execFileAsync(
+      'yt-dlp',
+      [
+        '--no-playlist',
+        '-x',
+        '--audio-format', 'mp3',
+        '--audio-quality', '128K',
+        '--ffmpeg-location', FFMPEG_BIN,
+        '-o', outTemplate,
+        `ytsearch1:${consultaLimpia}`
+      ],
+      { timeout: 120000, maxBuffer: 10 * 1024 * 1024 }
+    );
+
+    if (!fs.existsSync(outMp3)) {
+      throw new Error('yt-dlp no generó el archivo MP3');
+    }
+
+    const mp3 = await fsp.readFile(outMp3);
+    if (!mp3 || mp3.length < 5000) {
+      throw new Error('El archivo MP3 descargado está vacío o corrupto');
+    }
+
+    return { mp3, titulo };
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
 }
 
-// ── Conversión de video MP4 para TikTok ──────────────────────────────────────
-// Lee los códecs con "ffmpeg -i" (sin dependencia de ffprobe). Sin salida ffmpeg termina con error: la info va en stderr.
-async function sondearVideo(archivo) {
-  try { await execFileAsync(FFMPEG_BIN, ['-hide_banner', '-i', archivo], { timeout: 15000 }); return ''; }
-  catch (e) { return String(e.stderr || ''); }
-}
 
 // Antes se recodificaba SIEMPRE con libx264 (muy lento en Render). Ahora, si el video ya es H.264
 // (lo normal en TikTok) solo se reempaqueta con faststart en menos de 1 s; se recodifica solo si hace falta.
@@ -3312,19 +3386,19 @@ if (command === 'setmenu' || command === 'resetmenu') {
           await reply(chat.choices[0].message.content)
 
         
-        } else if (command === 'play' || command === 'spotify') {
+          } else if (command === 'play' || command === 'spotify') {
           const consulta = (q || obtenerTextoCitado(contenido)).trim();
           if (!consulta) {
             await reply(`🎵 Usa: \`!${command} <nombre de canción>\``);
             continue;
           }
 
-          const m_sg = await sock.sendMessage(from, { text: '🔎 Buscando en TikTok y convirtiendo a MP3...' }, { quoted: msg });
+          const m_sg = await sock.sendMessage(from, { text: '⏳ Descargando con yt-dlp...' }, { quoted: msg });
           try {
-            const { mp3, titulo } = await obtenerMp3DesdeTikTok(consulta);
+            const { mp3, titulo } = await obtenerCancionConYtDlp(consulta);
 
             await sock.sendMessage(from, {
-              text: `✅ Listo: *${titulo}*`,
+              text: `✅ Lista: *${titulo}*`,
               edit: m_sg.key
             });
 
@@ -3332,14 +3406,14 @@ if (command === 'setmenu' || command === 'resetmenu') {
               audio: mp3,
               mimetype: 'audio/mpeg',
               ptt: false,
-              fileName: `${titulo.replace(/[\\/:*?"<>|]/g, '').trim() || 'audio'}.mp3`
+              fileName: `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`
             }, { quoted: msg });
           } catch (e) {
-            console.error(`[${command}-tt]:`, e.message);
+            console.error(`[${command} yt-dlp]:`, e.message);
             try {
-              await sock.sendMessage(from, { text: '❌ No pude sacar el MP3 desde TikTok', edit: m_sg.key });
+              await sock.sendMessage(from, { text: '❌ No pude descargar la canción', edit: m_sg.key });
             } catch {}
-            await reply('❌ No pude encontrar o convertir el audio desde TikTok ahorita. Intenta con otro término o revisa si TikTok bloqueó la búsqueda.');
+            await reply('❌ Error al descargar con `yt-dlp`. Verifica que `yt-dlp` esté instalado en el sistema.');
           }
           continue;
         }
