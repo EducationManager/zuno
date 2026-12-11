@@ -533,79 +533,73 @@ async function ttDirecto(url) {
 }
 
 // Proveedor 3: yt-dlp (solo si está instalado en el servidor)
-async function ttYtDlp(url) {
-  const archivo = path.join(os.tmpdir(), `tt_${Date.now()}_${Math.random().toString(36).slice(2)}.mp4`);
+const ytDlpExecMod = (() => {
+  try { return require('yt-dlp-exec'); } catch { return null; }
+})();
+
+const YTDLP_BIN =
+  process.env.YTDLP_PATH ||
+  (ytDlpExecMod?.path && fs.existsSync(ytDlpExecMod.path) ? ytDlpExecMod.path : 'yt-dlp');
+
+async function descargarMp3YtDlp(consulta) {
+  const query = String(consulta || '').trim();
+  if (!query) throw new Error('Escribe el nombre de la canción.');
+
+  const id = `${Date.now()}_${Math.floor(Math.random() * 100000)}`;
+  const tmpDir = path.join(os.tmpdir(), `ytdlp_${id}`);
+  const outTemplate = path.join(tmpDir, 'track.%(ext)s');
+
+  await fsp.mkdir(tmpDir, { recursive: true });
+
   try {
-    const { stdout } = await execFileAsync(
-      'yt-dlp',
-      ['--no-playlist', '--no-simulate', '--dump-json', '-f', 'b[ext=mp4]/b', '-o', archivo, url],
-      { maxBuffer: 20 * 1024 * 1024, timeout: 120000 }
+    // 1) Obtener título sin romper si no devuelve JSON válido
+    let titulo = query;
+    try {
+      const { stdout } = await execFileAsync(
+        YTDLP_BIN,
+        ['--no-playlist', '--no-warnings', '--print', '%(title)s', `ytsearch1:${query}`],
+        { timeout: 30000, maxBuffer: 4 * 1024 * 1024 }
+      );
+      const limpio = String(stdout || '').split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+      if (limpio) titulo = limpio.slice(0, 80);
+    } catch {}
+
+    // 2) Descargar y extraer audio completo a MP3 usando FFMPEG_BIN
+    await execFileAsync(
+      YTDLP_BIN,
+      [
+        '--no-playlist',
+        '--no-warnings',
+        '-f', 'bestaudio/best',
+        '-x',
+        '--audio-format', 'mp3',
+        '--audio-quality', '128K',
+        '--ffmpeg-location', FFMPEG_BIN,
+        '-o', outTemplate,
+        `ytsearch1:${query}`
+      ],
+      { timeout: 120000, maxBuffer: 12 * 1024 * 1024 }
     );
-    const j = JSON.parse(stdout.trim().split('\n')[0]);
-    return {
-      title: j.title || j.description,
-      author: { nickname: j.uploader || j.creator, unique_id: j.uploader_id },
-      share_count: j.repost_count ?? 0, comment_count: j.comment_count ?? 0, download_count: 0,
-      region: 'Desconocido', images: [], videoBuffer: await fsp.readFile(archivo)
-    };
+
+    const archivos = await fsp.readdir(tmpDir);
+    const mp3Name = archivos.find((f) => f.toLowerCase().endsWith('.mp3'));
+    if (!mp3Name) {
+      throw new Error(`yt-dlp terminó pero no dejó .mp3 (archivos: ${archivos.join(', ') || 'ninguno'})`);
+    }
+
+    const mp3Path = path.join(tmpDir, mp3Name);
+    const mp3 = await fsp.readFile(mp3Path);
+    if (!mp3 || mp3.length < 5000) {
+      throw new Error('El archivo MP3 generado está vacío o incompleto');
+    }
+
+    return { mp3, titulo };
+  } catch (err) {
+    const detalle = err?.stderr ? String(err.stderr).trim().slice(-400) : err.message;
+    throw new Error(detalle || 'Error ejecutando yt-dlp');
   } finally {
-    try { fs.rmSync(archivo, { force: true }); } catch {}
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
-}
-async function buscarPrimerVideoTikTok(consulta) {
-  const consultaLimpia = String(consulta || '').trim();
-  if (!consultaLimpia) {
-    throw new Error('La consulta de búsqueda está vacía');
-  }
-
-  const ua = typeof UA_NAV === 'string' && UA_NAV
-    ? UA_NAV
-    : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-
-  const headers = {
-    'User-Agent': ua,
-    'Accept-Language': 'es-419,es;q=0.9,en;q=0.8',
-    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'Upgrade-Insecure-Requests': '1',
-    Referer: 'https://www.tiktok.com/'
-  };
-
-  const searchUrl = `https://www.tiktok.com/search/video?q=${encodeURIComponent(consultaLimpia)}`;
-  const res = await fetch(searchUrl, {
-    headers,
-    redirect: 'follow',
-    signal: AbortSignal.timeout(20000)
-  });
-
-  if (!res.ok) {
-    throw new Error(`Búsqueda TikTok HTTP ${res.status}`);
-  }
-
-  const html = (await res.text())
-    .replace(/\\u002F/gi, '/')
-    .replace(/\\\//g, '/');
-
-  const urlsEncontradas = new Set();
-
-  for (const m of html.matchAll(/https?:\/\/(?:www\.|m\.|vm\.)?tiktok\.com\/@[^"'\\s<>]+\/video\/(\d+)/g)) {
-    urlsEncontradas.add(`https://www.tiktok.com/@_/video/${m[1]}`);
-  }
-
-  for (const m of html.matchAll(/\/@[^"'\\s<>]+\/video\/(\d+)/g)) {
-    urlsEncontradas.add(`https://www.tiktok.com/@_/video/${m[1]}`);
-  }
-
-  const primeraUrl = [...urlsEncontradas][0];
-  if (!primeraUrl) {
-    const posibleBloqueo = /captcha|sec_uid|__pace_details__|slider_verify/i.test(html);
-    throw new Error(
-      posibleBloqueo
-        ? 'TikTok bloqueó la búsqueda o pidió verificación/captcha'
-        : 'TikTok no devolvió enlaces de video en el HTML (la búsqueda requiere JS/sesión)'
-    );
-  }
-
-  return primeraUrl;
 }
 async function mediaBufferAMp3(buffer) {
   const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
@@ -3421,12 +3415,12 @@ if (command === 'setmenu' || command === 'resetmenu') {
             continue;
           }
 
-          const m_sg = await sock.sendMessage(from, { text: '⏳ Descargando audio completo en MP3...' }, { quoted: msg });
+          const m_sg = await sock.sendMessage(from, { text: '⏳ Buscando y convirtiendo a MP3 con yt-dlp...' }, { quoted: msg });
           try {
-            const { mp3, titulo } = await obtenerCancionReal(consulta);
+            const { mp3, titulo } = await descargarMp3YtDlp(consulta);
 
             await sock.sendMessage(from, {
-              text: `✅ Lista: *${titulo}*`,
+              text: `✅ *${titulo}*`,
               edit: m_sg.key
             });
 
@@ -3437,16 +3431,14 @@ if (command === 'setmenu' || command === 'resetmenu') {
               fileName: `${titulo.replace(/[\\/:*?"<>|]/g, '').trim() || 'audio'}.mp3`
             }, { quoted: msg });
           } catch (e) {
-            console.error(`[${command}]:`, e.message);
+            console.error(`[${command} yt-dlp]:`, e.message);
             try {
-              await sock.sendMessage(from, { text: '❌ No pude descargar la canción', edit: m_sg.key });
+              await sock.sendMessage(from, { text: '❌ Falló la descarga con yt-dlp', edit: m_sg.key });
             } catch {}
-            await reply('❌ No pude descargar esa canción ahorita. Prueba con otro nombre o artista.');
+            await reply(`❌ No pude descargar la canción: ${e.message}`);
           }
           continue;
-        }
-
-        
+        }      
         else if (command === 'imagen' || command === 'image')
         {
           const ahora = Date.now()
