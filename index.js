@@ -5034,8 +5034,8 @@ if (command === 'setmenu' || command === 'resetmenu') {
   subbot_name = leerbot['subbotname'] ?? 'ZUNO SUBBOT';
 
   extras.iniciar();
-  await leonBotStart();
-  await restaurarSubBots();
+  leonBotStart();
+  restaurarSubBots();
 })().catch((e) => console.error('Error iniciando bot:', e));
   await restaurarSubBots();
 })().catch((e) => console.error('Error al iniciar:', e));
