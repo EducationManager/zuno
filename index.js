@@ -641,59 +641,66 @@ async function mediaBufferAMp3(buffer) {
   }
 }
 
+const play = require('play-dl');
+
 async function obtenerCancionConYtDlp(consulta) {
   const consultaLimpia = String(consulta || '').trim();
   if (!consultaLimpia) {
     throw new Error('Escribe el nombre de la canción.');
   }
 
-  const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
-  const tmpDir = path.join(os.tmpdir(), `yt_play_${id}`);
-  const outTemplate = path.join(tmpDir, 'audio.%(ext)s');
-  const outMp3 = path.join(tmpDir, 'audio.mp3');
+  const resultados = await play.search(consultaLimpia, {
+    limit: 1,
+    source: { youtube: 'video' }
+  });
 
-  await fsp.mkdir(tmpDir, { recursive: true });
+  const video = resultados?.[0];
+  if (!video?.url) {
+    throw new Error('No se encontraron resultados para esa canción.');
+  }
+
+  const titulo = (video.title || consultaLimpia).trim().slice(0, 80);
+  const streamInfo = await play.stream(video.url, { quality: 2 });
+
+  const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+  const outMp3 = path.join(os.tmpdir(), `play_${id}.mp3`);
 
   try {
-    // Obtener título del primer resultado
-    let titulo = consultaLimpia;
-    try {
-      const { stdout: titleOut } = await execFileAsync(
-        'yt-dlp',
-        ['--no-playlist', '--print', '%(title)s', `ytsearch1:${consultaLimpia}`],
-        { timeout: 30000, maxBuffer: 4 * 1024 * 1024 }
-      );
-      const limpio = String(titleOut || '').trim().split('\n')[0]?.trim();
-      if (limpio) titulo = limpio;
-    } catch {}
+    await new Promise((resolve, reject) => {
+      const ff = require('node:child_process').spawn(FFMPEG_BIN, [
+        '-y',
+        '-hide_banner',
+        '-loglevel', 'error',
+        '-i', 'pipe:0',
+        '-vn',
+        '-acodec', 'libmp3lame',
+        '-ab', '128k',
+        '-ar', '44100',
+        outMp3
+      ]);
 
-    // Descargar y extraer audio completo a MP3
-    await execFileAsync(
-      'yt-dlp',
-      [
-        '--no-playlist',
-        '-x',
-        '--audio-format', 'mp3',
-        '--audio-quality', '128K',
-        '--ffmpeg-location', FFMPEG_BIN,
-        '-o', outTemplate,
-        `ytsearch1:${consultaLimpia}`
-      ],
-      { timeout: 120000, maxBuffer: 10 * 1024 * 1024 }
-    );
+      streamInfo.stream.on('error', reject);
+      ff.on('error', reject);
+      ff.on('close', (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(`ffmpeg terminó con código ${code}`));
+      });
+
+      streamInfo.stream.pipe(ff.stdin);
+    });
 
     if (!fs.existsSync(outMp3)) {
-      throw new Error('yt-dlp no generó el archivo MP3');
+      throw new Error('No se generó el archivo MP3');
     }
 
     const mp3 = await fsp.readFile(outMp3);
     if (!mp3 || mp3.length < 5000) {
-      throw new Error('El archivo MP3 descargado está vacío o corrupto');
+      throw new Error('El archivo MP3 salió vacío');
     }
 
     return { mp3, titulo };
   } finally {
-    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+    try { fs.rmSync(outMp3, { force: true }); } catch {}
   }
 }
 
