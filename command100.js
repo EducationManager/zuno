@@ -68,7 +68,7 @@ module.exports = function crearCommand100({ leerDoc, guardarDoc, numDe, OWNER_NU
       bienvenida: '',
       reglas: '',
       anuncio: '',
-      toxicas: ['puto', 'puta', 'mierda', 'imbecil', 'idiota', 'estupido', 'pelotudo', 'concha', 'verga'],
+      toxicas: ['puto', 'puta', 'mierda', 'imbecil', 'idiota', 'estupido', 'pelotudo', 'concha', 'verga', 'mamada', 'hdp'],
       ...(d.grupos[groupJid] || {})
     };
     return d.grupos[groupJid];
@@ -275,7 +275,7 @@ module.exports = function crearCommand100({ leerDoc, guardarDoc, numDe, OWNER_NU
       }
 
       // 6. Antispam (más de 6 mensajes en 8 segundos)
-      if (cfg.antispam && senderNum !== OWNER_NUM) {
+      if (cfg.antispam) {
         const k = `${from}:${senderNum}`;
         const now = Date.now();
         const arr = (spamTracker.get(k) || []).filter((t) => now - t < 8000);
@@ -283,8 +283,12 @@ module.exports = function crearCommand100({ leerDoc, guardarDoc, numDe, OWNER_NU
         spamTracker.set(k, arr);
         if (arr.length >= 6) {
           spamTracker.set(k, []);
-          await sock.sendMessage(from, { text: `🚨 @${senderNum} deja de hacer spam.`, mentions: [senderJid] });
+          await sock.sendMessage(from, { text: `🚨 Grupo cerrado temporalmente por 2 segs, eviten spam.`, mentions: [senderJid] });
+          await sock.groupSettingUpdate(from, 'announcement')
+          
+          
         }
+        await sock.groupSettingUpdate(from, 'no_announcement')
       }
 
       // 7. Antitóxico
