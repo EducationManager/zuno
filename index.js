@@ -3446,30 +3446,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           continue;
         }
 
-          const m_sg = await sock.sendMessage(from, { text: '⏳ Descargando con yt-dlp...' }, { quoted: msg });
-          try {
-            const { mp3, titulo } = await obtenerCancionConYtDlp(consulta);
-
-            await sock.sendMessage(from, {
-              text: `✅ Lista: *${titulo}*`,
-              edit: m_sg.key
-            });
-
-            await sock.sendMessage(from, {
-              audio: mp3,
-              mimetype: 'audio/mpeg',
-              ptt: false,
-              fileName: `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`
-            }, { quoted: msg });
-          } catch (e) {
-            console.error(`[${command} yt-dlp]:`, e.message);
-            try {
-              await sock.sendMessage(from, { text: '❌ No pude descargar la canción', edit: m_sg.key });
-            } catch {}
-            await reply('❌ Error al descargar con `yt-dlp`. Verifica que `yt-dlp` esté instalado en el sistema.');
-          }
-          continue;
-        }
+        
         else if (command === 'imagen' || command === 'image')
         {
           const ahora = Date.now()
