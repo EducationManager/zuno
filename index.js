@@ -531,6 +531,22 @@ async function mediaBufferAMp3(buffer) {
 }
 
 
+async function obtenerTikTok(url) {
+  const errores = [];
+  for (const [nombre, fn] of [['tikwm', ttDesdeTikwm], ['tiktok directo', ttDirecto], ['yt-dlp', ttYtDlp]]) {
+    try {
+      const r = await fn(url);
+      if (!r.images.length && !r.videoBuffer) throw new Error('sin contenido');
+      console.log(`[tiktok] OK con ${nombre}`);
+      return r;
+    } catch (e) {
+      errores.push(`${nombre}: ${e.message}`);
+      console.error(`[tiktok] ${nombre} falló: ${e.message}`);
+    }
+  }
+  throw new Error('Todos los proveedores fallaron → ' + errores.join(' | '));
+}
+
 
 
 // Antes se recodificaba SIEMPRE con libx264 (muy lento en Render). Ahora, si el video ya es H.264
