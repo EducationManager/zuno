@@ -3153,33 +3153,49 @@ if (command === 'setmenu' || command === 'resetmenu') {
           await reply(chat.choices[0].message.content)
 
         
-        } else if (command === 'play' || command === 'spotify') {
-          const m_sg = await sock.sendMessage(from, { text: "⏳ Buscando canción ⏳"}, {quoted: msg})
+} else if (command === 'play' || command === 'spotify') {
+          const consulta = (q || obtenerTextoCitado(contenido)).trim();
+          if (!consulta) {
+            await reply(`🎵 Usa: \`!${command} <nombre de canción>\``);
+            continue;
+          }
+
+          const m_sg = await sock.sendMessage(from, { text: '⏳ Buscando canción completa...' }, { quoted: msg });
           try {
-            const consulta = (q || obtenerTextoCitado(contenido)).trim();
-            if (!consulta) {
-              await reply(`🎵 Usa: \`!${command} <nombre de canción>\``);
-              continue;
+            // Pasamos { fullOnly: true } para intentar obtener la canción completa primero
+            const resultado = await obtenerCancion(consulta, { fullOnly: true });
+            const { mp3, titulo, preview } = resultado || {};
+
+            if (!mp3) {
+              throw new Error('No se recibió audio MP3');
             }
 
-            
-            const { mp3, titulo, preview } = await obtenerCancion(consulta);
+            if (preview) {
+              await sock.sendMessage(from, {
+                text: `⚠️ Solo encontré vista previa (30s) de *${titulo}*. Prueba agregando el artista o un enlace.`,
+                edit: m_sg.key
+              });
+            } else {
+              await sock.sendMessage(from, {
+                text: `✅ Canción completa lista: *${titulo}*`,
+                edit: m_sg.key
+              });
+            }
 
-            if (preview) await sock.sendMessage(from, {text: `ℹ️ Solo encontré una vista previa de 30 s de *${titulo}*.`, edit: m_sg.key});
             await sock.sendMessage(from, {
               audio: mp3,
               mimetype: 'audio/mpeg',
               ptt: false,
-              fileName: `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`
+              fileName: `${(titulo || 'audio').replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`
             }, { quoted: msg });
-            sock.sendMessage(from, {text: "✅ La cancion fue encontrada", edit: m_sg.key})
           } catch (e) {
             console.error(`[${command}]:`, e);
-            sock.sendMessage(from, {text: `❌ La cancion no fue encontrada`, edit: m_sg.key})
-            await reply('❌ No encontré esa canción. Prueba con otro nombre o agrega el artista (ej: `!play medusa funk dj`).');
+            try {
+              await sock.sendMessage(from, { text: '❌ No pude descargar la canción completa', edit: m_sg.key });
+            } catch {}
+            await reply('❌ No encontré la canción completa. Prueba con otro nombre o agrega el artista (ej: `!play medusa funk dj`).');
           }
-        }
-
+          continue;
         else if (command === 'imagen' || command === 'image')
         {
           const ahora = Date.now()
