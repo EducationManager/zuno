@@ -504,7 +504,82 @@ async function ttYtDlp(url) {
     try { fs.rmSync(archivo, { force: true }); } catch {}
   }
 }
+async function buscarPrimerVideoTikTok(consulta) {
+  const headers = {
+    'User-Agent': UA_NAV,
+    'Accept-Language': 'es-419,es;q=0.9,en;q=0.8',
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    Referer: 'https://www.tiktok.com/'
+  };
 
+  // Intento 1: búsqueda web de TikTok
+  const searchUrl = `https://www.tiktok.com/search/video?q=${encodeURIComponent(consulta)}`;
+  const res = await fetch(searchUrl, {
+    headers,
+    redirect: 'follow',
+    signal: AbortSignal.timeout(20000)
+  });
+  if (!res.ok) throw new Error(`Búsqueda TikTok HTTP ${res.status}`);
+  const html = await res.text();
+
+  // Extraer URLs de videos del HTML/JSON embebido
+  const urlsEncontradas = new Set();
+  for (const m of html.matchAll(/https?:\\\/\\\/www\.tiktok\.com\\\/@[^"\\]+\\\/video\\\/\d+/g)) {
+    urlsEncontradas.add(m[0].replace(/\\\//g, '/'));
+  }
+  for (const m of html.matchAll(/https?:\/\/www\.tiktok\.com\/@[^"'\s]+\/video\/\d+/g)) {
+    urlsEncontradas.add(m[0]);
+  }
+
+  const primeraUrl = [...urlsEncontradas][0];
+  if (!primeraUrl) {
+    throw new Error('TikTok no devolvió resultados de video (posible bloqueo o captcha)');
+  }
+  return primeraUrl;
+}
+
+async function mediaBufferAMp3(buffer) {
+  const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+  const entrada = path.join(os.tmpdir(), `tt_aud_in_${id}`);
+  const salida = path.join(os.tmpdir(), `tt_aud_out_${id}.mp3`);
+  try {
+    await fsp.writeFile(entrada, buffer);
+    await execFileAsync(
+      FFMPEG_BIN,
+      [
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-i',
+        entrada,
+        '-vn',
+        '-acodec',
+        'libmp3lame',
+        '-ab',
+        '128k',
+        '-ar',
+        '44100',
+        salida
+      ],
+      { timeout: 120000, maxBuffer: 8 * 1024 * 1024 }
+    );
+    if (!fs.existsSync(salida)) throw new Error('No se generó el archivo MP3');
+    return await fsp.readFile(salida);
+  } finally {
+    try { fs.rmSync(entrada, { force: true }); } catch {}
+    try { fs.rmSync(salida, { force: true }); } catch {}
+  }
+}
+
+async function obtenerMp3DesdeTikTok(consulta) {
+  const urlVideo = await buscarPrimerVideoTikTok(consulta);
+  const info = await obtenerTikTok(urlVideo);
+  if (!info?.videoBuffer) throw new Error('El primer resultado de TikTok no tenía video descargable');
+  const mp3 = await mediaBufferAMp3(info.videoBuffer);
+  const titulo = (info.title || consulta).trim().slice(0, 80) || consulta;
+  return { mp3, titulo, urlVideo };
+}
 async function obtenerTikTok(url) {
   const errores = [];
   for (const [nombre, fn] of [['tikwm', ttDesdeTikwm], ['tiktok directo', ttDirecto], ['yt-dlp', ttYtDlp]]) {
@@ -3153,47 +3228,34 @@ if (command === 'setmenu' || command === 'resetmenu') {
           await reply(chat.choices[0].message.content)
 
         
-} else if (command === 'play' || command === 'spotify') {
+        } else if (command === 'play' || command === 'spotify') {
           const consulta = (q || obtenerTextoCitado(contenido)).trim();
           if (!consulta) {
             await reply(`🎵 Usa: \`!${command} <nombre de canción>\``);
             continue;
           }
 
-          const m_sg = await sock.sendMessage(from, { text: '⏳ Buscando canción completa...' }, { quoted: msg });
+          const m_sg = await sock.sendMessage(from, { text: '🔎 Buscando en TikTok y convirtiendo a MP3...' }, { quoted: msg });
           try {
-            // Pasamos { fullOnly: true } para intentar obtener la canción completa primero
-            const resultado = await obtenerCancion(consulta, { fullOnly: true });
-            const { mp3, titulo, preview } = resultado || {};
+            const { mp3, titulo } = await obtenerMp3DesdeTikTok(consulta);
 
-            if (!mp3) {
-              throw new Error('No se recibió audio MP3');
-            }
-
-            if (preview) {
-              await sock.sendMessage(from, {
-                text: `⚠️ Solo encontré vista previa (30s) de *${titulo}*. Prueba agregando el artista o un enlace.`,
-                edit: m_sg.key
-              });
-            } else {
-              await sock.sendMessage(from, {
-                text: `✅ Canción completa lista: *${titulo}*`,
-                edit: m_sg.key
-              });
-            }
+            await sock.sendMessage(from, {
+              text: `✅ Listo: *${titulo}*`,
+              edit: m_sg.key
+            });
 
             await sock.sendMessage(from, {
               audio: mp3,
               mimetype: 'audio/mpeg',
               ptt: false,
-              fileName: `${(titulo || 'audio').replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`
+              fileName: `${titulo.replace(/[\\/:*?"<>|]/g, '').trim() || 'audio'}.mp3`
             }, { quoted: msg });
           } catch (e) {
-            console.error(`[${command}]:`, e);
+            console.error(`[${command}-tt]:`, e.message);
             try {
-              await sock.sendMessage(from, { text: '❌ No pude descargar la canción completa', edit: m_sg.key });
+              await sock.sendMessage(from, { text: '❌ No pude sacar el MP3 desde TikTok', edit: m_sg.key });
             } catch {}
-            await reply('❌ No encontré la canción completa. Prueba con otro nombre o agrega el artista (ej: `!play medusa funk dj`).');
+            await reply('❌ No pude encontrar o convertir el audio desde TikTok ahorita. Intenta con otro término o revisa si TikTok bloqueó la búsqueda.');
           }
           continue;
         }
