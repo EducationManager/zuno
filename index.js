@@ -1,4 +1,4 @@
-const express = require('express')
+﻿const express = require('express')
 const app = express()
 const CHISTES = require('./chistes.js')
 let ultimoQR = null;      // último QR emitido por WhatsApp (solo mientras no esté vinculado)
@@ -141,58 +141,6 @@ const guardar = (db) => guardarDoc('tratos', db);
 
 // ── Módulo de extras (economía, tienda, ahorcado, antilink, noticias, tts, recordatorios) ──
 const extras = require('./extras.js')({ leerDoc, guardarDoc, numDe, OWNER_NUM, PREFIX });
-
-// ── Gacha + comandos de anime (anime.js) ──
-// Se enlaza solo a la tabla de comandos de extras: no hace falta tocar extras.js
-try {
-  const E = extras._test;
-  if (E?.C && !E.C.gacha) {
-    const ecoActual = () => E.getEco();
-    const fmtN = (n) => Math.floor(n).toLocaleString('es-PY');
-    const syncU = (u) => {
-      if (!u || typeof u !== 'object') return u;
-      const c = Math.max(0, Math.floor(Number(u.cartera ?? u.wallet ?? u.coins ?? u.saldo ?? 0) || 0));
-      const b = Math.max(0, Math.floor(Number(u.banco ?? u.bank ?? 0) || 0));
-      u.cartera = u.wallet = u.coins = u.saldo = c;
-      u.banco = u.bank = b;
-      return u;
-    };
-    const guardarEcoYa = () => {
-      const e = ecoActual();
-      for (const k of Object.keys(e.users || {})) syncU(e.users[k]);
-      guardarDoc('economia', e);
-    };
-    const darXpAnime = (u, cant) => {
-      u.xp = (u.xp || 0) + cant;
-      const nuevo = E.nivelDe(u.xp);
-      if (nuevo > (u.nivel || 1)) {
-        const bono = nuevo * 100;
-        u.nivel = nuevo; u.cartera += bono; syncU(u);
-        return `🆙 ¡Subiste al *nivel ${nuevo}*! Bono: +${fmtN(bono)} 🪙`;
-      }
-      return null;
-    };
-    const tiempoTxt = (ms) => {
-      const s = Math.ceil(ms / 1000), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
-      return [d && `${d}d`, h && `${h}h`, m && `${m}m`, (x || !(d || h || m)) && `${x}s`].filter(Boolean).join(' ');
-    };
-    require('./anime.js')({
-      alias: (nombres, fn) => { for (const n of nombres.split(' ')) E.C[n] = fn; },
-      syncUserCampos: syncU,
-      guardarEcoAhora: guardarEcoYa,
-      darXp: darXpAnime,
-      leerDoc, guardarDoc,
-      fmt: fmtN,
-      pick: (a) => a[Math.floor(Math.random() * a.length)],
-      tiempo: tiempoTxt,
-      MONEDA: '🪙', PREFIX, numDe, OWNER_NUM,
-      nombreDe: (id) => ecoActual().users?.[id]?.nombre || `+${id}`
-    });
-    console.log('[anime] gacha y comandos de anime cargados');
-  }
-} catch (e) {
-  console.error('[anime] no se pudo cargar anime.js:', e.message);
-}
 
 // ── Módulo de duelos con economía, armas, tienda, apuestas y +300 coins al ganar ──
 const crearSistemaDuelo = require('./duelo.js');
@@ -1630,107 +1578,6 @@ const TIEMPO_MUERTE_CLAN_MS = 24 * 60 * 60 * 1000;
 function jidClanBase(jid = '') {
   return String(jid).split('@')[0].split(':')[0].replace(/\D/g, '');
 }
-// ── Sistema de Casamiento completo ───────────────────────────────────────────
-const TIEMPO_PROPUESTA_MS = 2 * 60 * 1000; // 2 minutos para aceptar/rechazar
-const propuestasMatrimonio = new Map(); // clave -> { deJid, paraJid, keysObjetivo: Set, chatJid, expira }
-
-function jidCasamientoBase(jid = '') {
-  return String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '');
-}
-
-async function obtenerClavesUsuarioCasamiento(sock, from, jid) {
-  const keys = new Set();
-  const base = jidCasamientoBase(jid);
-  if (base) keys.add(base);
-
-  if (from && String(from).endsWith('@g.us') && jid) {
-    try {
-      const meta = await sock.groupMetadata(from);
-      const p = (meta?.participants || []).find((x) =>
-        [x.id, x.lid, x.phoneNumber].filter(Boolean).some((cand) =>
-          cand === jid || jidCasamientoBase(cand) === base
-        )
-      );
-      if (p) {
-        for (const campo of [p.id, p.lid, p.phoneNumber]) {
-          const n = jidCasamientoBase(campo);
-          if (n) keys.add(n);
-        }
-      }
-    } catch {}
-  }
-
-  if (sock?.signalRepository?.lidMapping && jid) {
-    try {
-      if (String(jid).endsWith('@lid')) {
-        const pn = await sock.signalRepository.lidMapping.getPNForLID(jid);
-        if (jidCasamientoBase(pn)) keys.add(jidCasamientoBase(pn));
-      } else {
-        const lid = await sock.signalRepository.lidMapping.getLIDForPN(jid);
-        if (jidCasamientoBase(lid)) keys.add(jidCasamientoBase(lid));
-      }
-    } catch {}
-  }
-
-  return [...keys];
-}
-
-function getDbCasamiento() {
-  const db = leerDoc('casamientos_data', { parejas: {} });
-  if (!db.parejas || typeof db.parejas !== 'object') db.parejas = {};
-  return db;
-}
-
-function guardarDbCasamiento(db) {
-  guardarDoc('casamientos_data', db);
-}
-
-function buscarParejaDe(db, userJid, clavesExtra = []) {
-  const posibles = new Set([jidCasamientoBase(userJid), ...clavesExtra].filter(Boolean));
-  if (!posibles.size) return null;
-  for (const [idPareja, p] of Object.entries(db.parejas)) {
-    const a = jidCasamientoBase(p.u1);
-    const b = jidCasamientoBase(p.u2);
-    if (posibles.has(a)) return { idPareja, pareja: p, companeroJid: p.u2 };
-    if (posibles.has(b)) return { idPareja, pareja: p, companeroJid: p.u1 };
-  }
-  return null;
-}
-
-function limpiarPropuestasExpiradas() {
-  const ahora = Date.now();
-  for (const [k, v] of propuestasMatrimonio.entries()) {
-    if (v.expira <= ahora) propuestasMatrimonio.delete(k);
-  }
-}
-
-function buscarPropuestaParaUsuario(clavesUsuario) {
-  limpiarPropuestasExpiradas();
-  for (const prop of new Set(propuestasMatrimonio.values())) {
-    if (prop.expira <= Date.now()) continue;
-    if (clavesUsuario.some((k) => prop.keysObjetivo.has(k))) return prop;
-  }
-  return null;
-}
-
-function borrarPropuesta(prop) {
-  for (const [k, v] of propuestasMatrimonio.entries()) {
-    if (v === prop) propuestasMatrimonio.delete(k);
-  }
-}
-
-function formatearTiempoRestante(ms) {
-  const tot = Math.max(1, Math.ceil(ms / 1000));
-  const dias = Math.floor(tot / 86400);
-  const horas = Math.floor((tot % 86400) / 3600);
-  const mins = Math.floor((tot % 3600) / 60);
-  const segs = tot % 60;
-  if (dias > 0) return `${dias}d ${horas}h`;
-  if (horas > 0) return `${horas}h ${mins}m`;
-  if (mins > 0) return `${mins}m ${segs}s`;
-  return `${segs}s`;
-}
-
 
 function getDbClanes() {
   const db = leerDoc('clanes_data', { clanes: {}, muertosClan: {} });
@@ -2475,241 +2322,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             console.error('[gsearch]:', e);
             await reply(`❌ Error al buscar: ${e.message || 'error desconocido'}`);
           }
-          } 
-        // ── Comandos de Casamiento ────────────────────────────────────────────
-       else if (command === 'casar' || command === 'proponer') {
-          limpiarPropuestasExpiradas();
-          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const objetivoJid = obtenerUsuarioObjetivo(msg, contenido, args);
-
-          if (!objetivoJid) {
-            await reply('💍 Usa: `!casar @usuario` o responde a su mensaje con `!casar`.');
-            continue;
-          }
-
-          const clavesAutor = await obtenerClavesUsuarioCasamiento(sock, from, autorJid);
-          const clavesObj = await obtenerClavesUsuarioCasamiento(sock, from, objetivoJid);
-          const autorKey = clavesAutor[0] || jidCasamientoBase(autorJid);
-          const objetivoKey = clavesObj[0] || jidCasamientoBase(objetivoJid);
-
-          if (!objetivoKey) {
-            await reply('💍 No pude identificar al usuario mencionado.');
-            continue;
-          }
-          if (clavesAutor.some((k) => clavesObj.includes(k))) {
-            await reply('❌ ¡No puedes casarte contigo mismo!');
-            continue;
-          }
-
-          const db = getDbCasamiento();
-          const yaCasadoYo = buscarParejaDe(db, autorJid, clavesAutor);
-          if (yaCasadoYo) {
-            await reply(`💔 Ya estás casado/a con @${jidCasamientoBase(yaCasadoYo.companeroJid)}. Usa \`!divorciar\` primero.`);
-            continue;
-          }
-
-          const yaCasadoEl = buscarParejaDe(db, objetivoJid, clavesObj);
-          if (yaCasadoEl) {
-            await reply(`💍 @${objetivoKey} ya está casado/a con @${jidCasamientoBase(yaCasadoEl.companeroJid)}.`);
-            continue;
-          }
-
-          if (buscarPropuestaParaUsuario(clavesObj)) {
-            await reply(`⏳ @${objetivoKey} ya tiene una propuesta de matrimonio pendiente.`);
-            continue;
-          }
-
-          const propObj = {
-            deJid: autorJid,
-            paraJid: objetivoJid,
-            keysObjetivo: new Set(clavesObj),
-            chatJid: from,
-            expira: Date.now() + TIEMPO_PROPUESTA_MS
-          };
-          for (const k of clavesObj) propuestasMatrimonio.set(k, propObj);
-
-          await sock.sendMessage(from, {
-            text:
-              `💒 *¡PROPUESTA DE MATRIMONIO!* 💍\n\n` +
-              `💘 @${autorKey} le pide matrimonio a @${objetivoKey}!\n\n` +
-              `• Responde con *!acepto* para decir *¡Sí, acepto!*\n` +
-              `• Responde con *!rechazo* para declinar.\n` +
-              `⏱️ _Tienes 2 minutos para responder._`,
-            mentions: [autorJid, objetivoJid]
-          }, { quoted: msg });
-          continue;
-        }
-
-        else if (command === 'acepto') {
-          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const clavesAutor = await obtenerClavesUsuarioCasamiento(sock, from, autorJid);
-          const autorKey = clavesAutor[0] || jidCasamientoBase(autorJid);
-          const prop = buscarPropuestaParaUsuario(clavesAutor);
-
-          if (!prop) {
-            await reply('❌ No tienes ninguna propuesta de matrimonio pendiente.');
-            continue;
-          }
-
-          borrarPropuesta(prop);
-          const db = getDbCasamiento();
-          const clavesDe = await obtenerClavesUsuarioCasamiento(sock, from, prop.deJid);
-
-          if (buscarParejaDe(db, autorJid, clavesAutor) || buscarParejaDe(db, prop.deJid, clavesDe)) {
-            await reply('❌ Alguien de los dos ya se casó mientras tanto.');
-            continue;
-          }
-
-          const k1 = jidCasamientoBase(prop.deJid);
-          const k2 = autorKey;
-          const idPareja = [k1, k2].sort().join('_');
-          const afinidad = Math.floor(Math.random() * 26) + 75; // 75% - 100%
-
-          db.parejas[idPareja] = {
-            u1: prop.deJid,
-            u2: autorJid,
-            fechaBoda: Date.now(),
-            afinidad,
-            regalos: 0
-          };
-          guardarDbCasamiento(db);
-
-          await sock.sendMessage(from, {
-            text:
-              `🎉💍 *¡RECIÉN CASADOS!* 💍🎉\n\n` +
-              `❤️ @${k1} y @${k2} ahora están oficialmente casados.\n` +
-              `💖 *Compatibilidad:* ${afinidad}%\n` +
-              `📅 *Fecha:* ${new Date().toLocaleDateString('es-PY')}\n\n` +
-              `_¡Que vivan los novios!_ 🥂`,
-            mentions: [prop.deJid, autorJid]
-          }, { quoted: msg });
-          continue;
-        }
-
-        else if (command === 'rechazo' || command === 'rechazar') {
-          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const clavesAutor = await obtenerClavesUsuarioCasamiento(sock, from, autorJid);
-          const autorKey = clavesAutor[0] || jidCasamientoBase(autorJid);
-          const prop = buscarPropuestaParaUsuario(clavesAutor);
-
-          if (!prop) {
-            await reply('❌ No tienes ninguna propuesta de matrimonio pendiente.');
-            continue;
-          }
-
-          borrarPropuesta(prop);
-          await sock.sendMessage(from, {
-            text: `💔 @${autorKey} ha rechazado la propuesta de matrimonio de @${jidCasamientoBase(prop.deJid)}.`,
-            mentions: [autorJid, prop.deJid]
-          }, { quoted: msg });
-          continue;
-        }
-
-        else if (command === 'divorciar' || command === 'divorcio') {
-          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const clavesAutor = await obtenerClavesUsuarioCasamiento(sock, from, autorJid);
-          const autorKey = clavesAutor[0] || jidCasamientoBase(autorJid);
-          const db = getDbCasamiento();
-          const actual = buscarParejaDe(db, autorJid, clavesAutor);
-
-          if (!actual) {
-            await reply('❌ No estás casado/a actualmente.');
-            continue;
-          }
-
-          const compKey = jidCasamientoBase(actual.companeroJid);
-          delete db.parejas[actual.idPareja];
-          guardarDbCasamiento(db);
-
-          await sock.sendMessage(from, {
-            text: `📄💔 @${autorKey} y @${compKey} se han divorciado.`,
-            mentions: [autorJid, actual.companeroJid]
-          }, { quoted: msg });
-          continue;
-        }
-
-        else if (command === 'matrimonio' || command === 'aniversario') {
-          const objetivoJid = obtenerUsuarioObjetivo(msg, contenido, args) ||
-            (msg.key.participantAlt || msg.key.participant || msg.key.remoteJid);
-          const clavesObj = await obtenerClavesUsuarioCasamiento(sock, from, objetivoJid);
-          const objKey = clavesObj[0] || jidCasamientoBase(objetivoJid);
-          const db = getDbCasamiento();
-          const actual = buscarParejaDe(db, objetivoJid, clavesObj);
-
-          if (!actual) {
-            await reply(`🍃 @${objKey} no está casado/a actualmente.`);
-            continue;
-          }
-
-          const compKey = jidCasamientoBase(actual.companeroJid);
-          const tiempoMs = Date.now() - (actual.pareja.fechaBoda || Date.now());
-          const fechaTxt = new Date(actual.pareja.fechaBoda || Date.now()).toLocaleDateString('es-PY');
-
-          await sock.sendMessage(from, {
-            text:
-              `💍 *ESTADO CIVIL*\n\n` +
-              `• *Pareja:* @${objKey} ❤️ @${compKey}\n` +
-              `• *Fecha de boda:* ${fechaTxt}\n` +
-              `• *Tiempo juntos:* ${formatearTiempoRestante(tiempoMs)}\n` +
-              `• *Compatibilidad:* ${actual.pareja.afinidad ?? 100}%\n` +
-              `• *Regalos enviados:* ${actual.pareja.regalos || 0}`,
-            mentions: [objetivoJid, actual.companeroJid]
-          }, { quoted: msg });
-          continue;
-        }
-
-        else if (command === 'regalar') {
-          const autorJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const clavesAutor = await obtenerClavesUsuarioCasamiento(sock, from, autorJid);
-          const autorKey = clavesAutor[0] || jidCasamientoBase(autorJid);
-          const db = getDbCasamiento();
-          const actual = buscarParejaDe(db, autorJid, clavesAutor);
-
-          if (!actual) {
-            await reply('❌ Necesitas estar casado/a para enviar un regalo a tu pareja.');
-            continue;
-          }
-
-          const detalle = q.trim() || '💐 Un ramo de flores y chocolates';
-          actual.pareja.regalos = (actual.pareja.regalos || 0) + 1;
-          guardarDbCasamiento(db);
-
-          await sock.sendMessage(from, {
-            text:
-              `🎁 *¡REGALO DE PAREJA!* 🎁\n\n` +
-              `@${autorKey} le regaló a @${jidCasamientoBase(actual.companeroJid)}:\n` +
-              `✨ *${detalle}*\n` +
-              `💝 Total de regalos: *${actual.pareja.regalos}*`,
-            mentions: [autorJid, actual.companeroJid]
-          }, { quoted: msg });
-          continue;
-        }
-
-        else if (command === 'casados' || command === 'parejas') {
-          const db = getDbCasamiento();
-          const lista = Object.values(db.parejas || {});
-          if (!lista.length) {
-            await reply('💍 No hay parejas casadas registradas todavía. ¡Usa `!casar @usuario`!');
-            continue;
-          }
-
-          const menciones = [];
-          const lineas = lista.slice(0, 20).map((p, i) => {
-            const a = jidCasamientoBase(p.u1);
-            const b = jidCasamientoBase(p.u2);
-            if (p.u1) menciones.push(p.u1);
-            if (p.u2) menciones.push(p.u2);
-            const f = new Date(p.fechaBoda || Date.now()).toLocaleDateString('es-PY');
-            return `*${i + 1}.* @${a} ❤️ @${b} — _desde ${f}_`;
-          });
-
-          await sock.sendMessage(from, {
-            text: `💍 *PAREJAS CASADAS (${lista.length})*\n\n${lineas.join('\n')}`,
-            mentions: menciones
-          }, { quoted: msg });
-          continue;
-        }
-        else if (command === 'mi-saiyajin') {
+          } else if (command === 'mi-saiyajin') {
           const res = await fetch('https://dragonball-api.com/api/characters');
           const json = await res.json();
           const saiyans = (json.items || []).filter((c) => c.race === 'Saiyan');
@@ -2981,9 +2594,9 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!que-hacer*',
               '*!elegir* <op1 | op2 | op3>',
               '*!duelo* <@usuario> [apuesta] / *!comprarbotiquin* / *!armas* / *!equipar* / *!equipo*',
-              '*!clan* <nombre> / *!clanes* / *!clan-unirse* <nombre> / *!guerra-clan* <nombre> / *!mi-clan* / *!clan-salir*'
+              '*!clanes* / *!crear-clan* / *!unir-clan* / *!salir-clan* / *!borrar-clan* / *!clan-guerra*'
             ]) +
-
+           
             seccion('⚔️  𝗔𝗖𝗖𝗜𝗢𝗡𝗘𝗦', [
               '*!insultar* <@usuario>',
               '*!bofetada* <@usuario>',
@@ -3024,36 +2637,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!correr*',
               '*!tonto* <@usuario>',
               '*!probably* <@usuario>',
-              '*!asustarse* <@usuario>',
-              '*!celebrar* <@usuario>',
-              '*!confundido* <@usuario>',
-              '*!estresado* <@usuario>',
-              '*!feliz* <@usuario>',
-              '*!golpear* <@usuario>',
-              '*!ignorar* <@usuario>',
-              '*!intentar* <@usuario>',
-              '*!invitar* <@usuario>',
-              '*!lamer* <@usuario>',
-              '*!morir* <@usuario>',
-              '*!moverse* <@usuario>',
-              '*!nervioso* <@usuario>',
-              '*!observar* <@usuario>',
-              '*!ofrecer* <@usuario>',
-              '*!pelear* <@usuario>',
-              '*!perseguir* <@usuario>',
-              '*!presumir* <@usuario>',
-              '*!proteger* <@usuario>',
-              '*!rechazar* <@usuario>',
-              '*!rescatar* <@usuario>',
-              '*!revivir* <@usuario>',
-              '*!robar* <@usuario>',
-              '*!salto* <@usuario>',
-              '*!suspirar* <@usuario>',
-              '*!temblar* <@usuario>',
-              '*!traicionar* <@usuario>',
-              '*!animar* <@usuario>',
-              '*!ganar* <@usuario>',
-              '*!espiar* / *!amenazar* / *!retar* / *!robar-turno* / *!celar* <@usuario>',
+              '*!traicionar* / *!espiar* / *!amenazar* / *!retar* / *!robar-turno* / *!celar* / *!ignorar* <@usuario>',
               '*!provocar* / *!culpar* / *!exponer* / *!desafiar* / *!chantajear* / *!abducir* / *!congelar* <@usuario>',
               '*!hipnotizar* / *!invocar* / *!maldecir* / *!bendecir* / *!coronar* / *!destronar* <@usuario>'
             ]) +
@@ -3085,20 +2669,6 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!recordar* <10m | 1h30m> <texto>',
               '*!recordatorios* / *!borrarrecordatorio* <número>'
             ]) +
-            seccion('🎌  𝗔𝗡𝗜𝗠𝗘 𝗬 𝗚𝗔𝗖𝗛𝗔', [
-              '*!gacha* / *!gacha10* / *!gachagratis*',
-              '*!coleccion* [@usuario] [página]',
-              '*!verpj* / *!favpj* <nombre>',
-              '*!vendergacha* <nombre|repetidos> [cantidad|all]',
-              '*!regalarpj* <@usuario> <nombre>',
-              '*!intercambiarpj* <@usuario> <mío> | <suyo>',
-              '*!aceptarpj* / *!rechazarpj*',
-              '*!banner* / *!gachainfo* / *!gachaperfil* / *!topgacha*',
-              '*!anime* / *!manga* / *!personaje* <nombre>',
-              '*!topanime* / *!topmanga* [airing|popular|favoritos|proximos]',
-              '*!temporada* / *!animealeatorio*',
-              '*!waifu* / *!neko* / *!husbando* / *!shinobu* / *!megumin*'
-            ]) +
             seccion('⬇️  𝗗𝗘𝗦𝗖𝗔𝗥𝗚𝗔𝗦', [
               '*!play* <canción> (busca en TikTok y manda MP3)',
               '*!tiktoks* <búsqueda>',
@@ -3117,15 +2687,6 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!nosound* / *!sinaudio* (quita el audio a un sticker)',
               '*!qr-generate* <texto>'
             ]) +
-            seccion('💍  𝗖𝗔𝗦𝗔𝗠𝗜𝗘𝗡𝗧𝗢', [
-              '*!casar* <@usuario> (proponer matrimonio)',
-              '*!acepto* / *!rechazo* (responder propuesta)',
-              '*!matrimonio* [@usuario] (ver estado civil y tiempo juntos)',
-              '*!regalar* [detalle] (enviar un regalo a tu pareja)',
-              '*!divorciar* (separarse)',
-              '*!casados* (lista de parejas casadas)'
-            ]) +
-
             seccion('🔍  𝗕𝗨́𝗦𝗤𝗨𝗘𝗗𝗔𝗦', [
               '*!gsearch* <búsqueda en Google>',
               '*!google* / *!buscar* <búsqueda>',
@@ -3223,7 +2784,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
               '*!cname* <nombre>',
               '*!crear-comando* <nombre> <1-5 sentencias>'
             ]) +
-
+          
             seccion('⚡  𝗖𝗢𝗠𝗔𝗡𝗗𝗢𝗦 𝗘𝗫𝗧𝗥𝗔 (1–20 · AUDIO/VIDEO/IMG)', [
               '*!ocr* (texto en imagen)',
               '*!removebg* (quitar fondo)',
@@ -3297,7 +2858,6 @@ if (command === 'setmenu' || command === 'resetmenu') {
             console.error('[menu media]:', e.message);
             await sock.sendMessage(from, { text: encabezado });
           }
-
         } else if(command === "reporte")
         {
           if (!q) {
@@ -3594,7 +3154,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
         
         } else if (command === 'play' || command === 'spotify') {
-          const reaccionar = (emoji) => sock.sendMessage(from, { react: { text: emoji, key: msg.key } }).catch(() => {});
+          const m_sg = await sock.sendMessage(from, { text: "⏳ Buscando canción ⏳"}, {quoted: msg})
           try {
             const consulta = (q || obtenerTextoCitado(contenido)).trim();
             if (!consulta) {
@@ -3602,20 +3162,20 @@ if (command === 'setmenu' || command === 'resetmenu') {
               continue;
             }
 
-            await reaccionar('🔎');
+            
             const { mp3, titulo, preview } = await obtenerCancion(consulta);
 
-            if (preview) await reply(`ℹ️ Solo encontré una vista previa de 30 s de *${titulo}*.`);
+            if (preview) await sock.sendMessage(from, {text: `ℹ️ Solo encontré una vista previa de 30 s de *${titulo}*.`, edit: m_sg.key});
             await sock.sendMessage(from, {
               audio: mp3,
               mimetype: 'audio/mpeg',
               ptt: false,
               fileName: `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`
             }, { quoted: msg });
-            await reaccionar('✅');
+            sock.sendMessage(from, {text: "✅ La cancion fue encontrada", edit: m_sg.key})
           } catch (e) {
             console.error(`[${command}]:`, e);
-            await reaccionar('❌');
+            sock.sendMessage(from, {text: `❌ La cancion no fue encontrada`, edit: m_sg.key})
             await reply('❌ No encontré esa canción. Prueba con otro nombre o agrega el artista (ej: `!play medusa funk dj`).');
           }
         }
@@ -3633,53 +3193,8 @@ if (command === 'setmenu' || command === 'resetmenu') {
               sock.sendMessage(from, {image: {url: api}, caption:'⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu imagen ha sido generada.' }, {quoted:msg})
           } catch(unhandledRejection)
           {
-            reply("⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nAlgo falló al generar la imagen-")
-          }
-
-          }
-           else if (command === 'traducir' || command === 'tr') {
-            try {
-              const idiomaDestino = (args[0] || '').toLowerCase();
-              const ctx =
-                contenido.extendedTextMessage?.contextInfo ||
-                Object.values(contenido).find((v) => v && typeof v === 'object' && v.contextInfo)?.contextInfo;
-              const citado = ctx?.quotedMessage
-                ? (normalizeMessageContent(ctx.quotedMessage) || ctx.quotedMessage)
-                : null;
-              const textoCitado =
-                citado?.conversation ||
-                citado?.extendedTextMessage?.text ||
-                citado?.imageMessage?.caption ||
-                citado?.videoMessage?.caption ||
-                '';
-
-              const textoATraducir = args.slice(1).join(' ').trim() || textoCitado.trim();
-
-              if (!idiomaDestino || !textoATraducir) {
-                await reply('🌐 Usa: `!traducir <idioma> <texto>` o responde a un mensaje con `!traducir en` (ej: `es`, `en`, `pt`, `fr`, `ja`).');
-                continue;
-              }
-
-              const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(idiomaDestino)}&dt=t&q=${encodeURIComponent(textoATraducir)}`;
-              const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-              const data = await res.json();
-              const traduccion = Array.isArray(data?.[0])
-                ? data[0].map((parte) => parte?.[0] || '').join('')
-                : '';
-              const idiomaDetectado = data?.[2] || 'auto';
-
-              if (!traduccion) {
-                await reply('❌ No pude traducir ese texto.');
-                continue;
-              }
-
-              await reply(`🌐 *Traducción (${idiomaDetectado} → ${idiomaDestino})*\n\n${traduccion}`);
-            } catch (e) {
-              console.error('[traducir]:', e);
-              await reply(`❌ Error al traducir: ${e.message || 'error desconocido'}`);
-            }
+            reply("*_🛠️ HERRAMIENTAS_* \n\nAlgo falló al generar la imagen-")
+          }        
 
           } else if (command === 'clima') {
             try {
@@ -4622,418 +4137,548 @@ if (command === 'setmenu' || command === 'resetmenu') {
         const t = (q || obtenerTextoCitado(contenido)).toUpperCase();
         if (!t) return reply('📡 Usa: `!morse <texto>`');
         const map = { A:'.-',B:'-...',C:'-.-.',D:'-..',E:'.',F:'..-.',G:'--.',H:'....',I:'..',J:'.---',K:'-.-',L:'.-..',M:'--',N:'-.',O:'---',P:'.--.',Q:'--.-',R:'.-.',S:'...',T:'-',U:'..-',V:'...-',W:'.--',X:'-..-',Y:'-.--',Z:'--..','0':'-----','1':'.----','2':'..---','3':'...--','4':'....-','5':'.....','6':'-....','7':'--...','8':'---..','9':'----.',' ':'/' };
-        await reply([...t].map((c) => map[c] || c).join(' '));
-      } else if (command === 'ipinfo') {
+        await reply(`📡 *Morse:*\n\`${[...t].map((c) => map[c] || '').filter(Boolean).join(' ')}\``);
+      } else if (command === 'color') {
+        const hex = (args[0] || '').replace('#', '');
+        if (!/^[0-9a-fA-F]{6}$/.test(hex)) return reply('🎨 Usa: `!color #ff5500`');
+        const r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), b = parseInt(hex.slice(4, 6), 16);
+        await reply(`🎨 *HEX:* #${hex.toUpperCase()}\n🖥️ *RGB:* rgb(${r}, ${g}, ${b})`);
+
+      } else if (
+          [
+            'kick', 'ban', 'add',
+            'setadmin', 'promote', 'deladmin', 'demote',
+            'grupo', 'setname', 'setdesc',
+            'link', 'resetlink', 'hidetag', 'infogrupo',
+            'del'
+          ].includes(command)
+        ) {
+          const senderJid = msg.key.participant || msg.key.remoteJid;
+          const check = await verificarPermisosGrupo(sock, from, senderJid);
+          if (!check.ok) {
+            await reply(check.error);
+            continue;
+          }
+
+          const { meta, ownerJid, botNum } = check;
+          const objetivo = obtenerUsuarioObjetivo(msg, contenido, args);
+          const objetivoNum = normalizarNumeroJid(objetivo || '');
+
+          try {
+            if (command === 'kick' || command === 'ban') {
+              if (!objetivo) {
+                await reply('🥾 Usa: `!kick @usuario` o responde a su mensaje.');
+                continue;
+              }
+              if (objetivoNum === normalizarNumeroJid(ownerJid) || objetivoNum === botNum) {
+                await reply('❌ No puedo expulsar al dueño del grupo ni a mí mismo.');
+                continue;
+              }
+              await sock.groupParticipantsUpdate(from, [objetivo], 'remove');
+              await sock.sendMessage(from, {
+                text: `🥾 @${objetivoNum} fue expulsado del grupo por el dueño.`,
+                mentions: [objetivo]
+              }, { quoted: msg });
+
+            } else if (command === 'add') {
+              const numeroLimpio = (q || '').replace(/\D/g, '');
+              if (numeroLimpio.length < 7) {
+                await reply('➕ Usa: `!add <código_país + número>` (ej. `!add 595981123456`).');
+                continue;
+              }
+              const jidNuevo = `${numeroLimpio}@s.whatsapp.net`;
+              const resAdd = await sock.groupParticipantsUpdate(from, [jidNuevo], 'add');
+              const status = resAdd?.[0]?.status;
+
+              if (status === '200') {
+                await sock.sendMessage(from, {
+                  text: `✅ Se agregó a @${numeroLimpio} al grupo.`,
+                  mentions: [jidNuevo]
+                }, { quoted: msg });
+              } else if (status === '403') {
+                const code = await sock.groupInviteCode(from);
+                await reply(`⚠️ @${numeroLimpio} tiene privacidad activada. Envíale este enlace:\nhttps://chat.whatsapp.com/${code}`);
+              }
+              else if(status === '409')
+              {
+                await sock.sendMessage(from, { text: `❌ El numero: @${numeroLimpio}, ya está en el grupo`, mentions: [jidNuevo] })
+
+              } else {
+                await reply(`⚠️ No se pudo agregar al número (código: ${status || 'desconocido'}).`);
+              }
+
+            } else if (command === 'setadmin' || command === 'promote') {
+              if (!objetivo) {
+                await reply('👑 Usa: `!setadmin @usuario` o responde a su mensaje.');
+                continue;
+              }
+              await sock.groupParticipantsUpdate(from, [objetivo], 'promote');
+              await sock.sendMessage(from, {
+                text: `👑 @${objetivoNum} ahora es *administrador* del grupo.`,
+                mentions: [objetivo]
+              }, { quoted: msg });
+
+            } else if (command === 'deladmin' || command === 'demote') {
+              if (!objetivo) {
+                await reply('📉 Usa: `!deladmin @usuario` o responde a su mensaje.');
+                continue;
+              }
+              if (objetivoNum === normalizarNumeroJid(ownerJid)) {
+                await reply('❌ No se puede quitar administrador al dueño del grupo.');
+                continue;
+              }
+              await sock.groupParticipantsUpdate(from, [objetivo], 'demote');
+              await sock.sendMessage(from, {
+                text: `📉 A @${objetivoNum} se le retiró el rango de *administrador*.`,
+                mentions: [objetivo]
+              }, { quoted: msg });
+
+            } else if (command === 'grupo') {
+              const accion = (args[0] || '').toLowerCase();
+              if (accion === 'abrir') {
+                await sock.groupSettingUpdate(from, 'not_announcement');
+                await reply('🔓 *Grupo abierto:* todos los participantes pueden enviar mensajes.');
+              } else if (accion === 'cerrar') {
+                await sock.groupSettingUpdate(from, 'announcement');
+                await reply('🔒 *Grupo cerrado:* solo los administradores pueden enviar mensajes.');
+              } else if (accion === 'editar') {
+                await sock.groupSettingUpdate(from, 'unlocked');
+                await reply('✏️ *Edición abierta:* todos pueden modificar la info del grupo.');
+              } else if (accion === 'bloquear') {
+                await sock.groupSettingUpdate(from, 'locked');
+                await reply('🛡️ *Edición bloqueada:* solo los administradores pueden modificar la info del grupo.');
+              } else {
+                await reply('⚙️ Usa: `!grupo abrir`, `!grupo cerrar`, `!grupo editar` o `!grupo bloquear`.');
+              }
+
+            } else if (command === 'setname') {
+              if (!q) {
+                await reply('✏️ Usa: `!setname <nuevo nombre del grupo>`');
+                continue;
+              }
+              await sock.groupUpdateSubject(from, q.slice(0, 100));
+              await reply(`✅ Nombre del grupo actualizado a: *${q.slice(0, 100)}*`);
+
+            } else if (command === 'setdesc') {
+              const desc = q || obtenerTextoCitado(contenido).trim();
+              if (!desc) {
+                await reply('📝 Usa: `!setdesc <nueva descripción>`');
+                continue;
+              }
+              await sock.groupUpdateDescription(from, desc);
+              await reply('✅ Descripción del grupo actualizada.');
+
+            } else if (command === 'del') {
+              const ctxDel = contenido.extendedTextMessage?.contextInfo;
+              if (!ctxDel?.stanzaId) {
+                await reply('🗑️ Responde al mensaje que quieres borrar con `!del`.');
+                continue;
+              }
+              await sock.sendMessage(from, {
+                delete: {
+                  remoteJid: from,
+                  fromMe: normalizarNumeroJid(ctxDel.participant || '') === botNum,
+                  id: ctxDel.stanzaId,
+                  participant: ctxDel.participant
+                }
+              });
+
+            } 
+            else if (command === "edit")
+            {
+             
+              const ctxEdit = contenido.extendedTextMessage?.contextInfo
+              const mensajes = ctxEdit
+              if(!ctxEdit.stanzaId)
+              {
+                await reply("Debes responder al mensaje que quieras editar(solo mensajes del bot).")
+                continue
+              }
+              await sock.sendMessage(from, {text: q, edit: mensajes.key})
+
+            } else if (command === 'link') {
+              const code = await sock.groupInviteCode(from)
+              await reply(`🔗 *Enlace del grupo:*\nhttps://chat.whatsapp.com/${code}`);
+
+            } else if (command === 'resetlink') {
+              const code = await sock.groupRevokeInvite(from);
+              await reply(`♻️ *Enlace restablecido:*\nhttps://chat.whatsapp.com/${code}`);
+
+            } else if (command === 'hidetag') {
+              const aviso = q || obtenerTextoCitado(contenido).trim() || '📢 Atención a todos.';
+              const todosIds = meta.participants.map((p) => p.id);
+              await sock.sendMessage(from, {
+                text: aviso,
+                mentions: todosIds
+              });
+
+            } else if (command === 'infogrupo') {
+              const admins = meta.participants.filter((p) => p.admin);
+              await sock.sendMessage(from, {
+                text:
+                  `📊 *INFORMACIÓN DEL GRUPO*\n\n` +
+                  `• *Nombre:* ${meta.subject}\n` +
+                  `• *Dueño:* @${normalizarNumeroJid(ownerJid)}\n` +
+                  `• *Miembros:* ${meta.participants.length}\n` +
+                  `• *Admins:* ${admins.length}\n` +
+                  `• *Chat:* ${meta.announce ? '🔒 Solo admins' : '🔓 Todos'}\n` +
+                  `• *Info:* ${meta.restrict ? '🛡️ Solo admins' : '✏️ Todos'}`,
+                mentions: ownerJid ? [ownerJid] : []
+              }, { quoted: msg });
+            }
+          } catch (e) {
+            console.error(`[admin:${command}]:`, e);
+            await reply(`❌ Error ejecutando \`!${command}\`: ${e.message || 'permisos insuficientes'}`);
+          }
+        }
+      else if (command === 'ipinfo') {
         const ip = (args[0] || '').trim();
         if (!ip) return reply('🌐 Usa: `!ipinfo <ip>`');
-        const r = await fetch(`http://ip-api.com/json/${encodeURIComponent(ip)}?lang=es`);
+        const r = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}`);
         const d = await r.json();
-        if (d.status !== 'success') return reply('❌ No pude consultar esa IP.');
-        await reply(`🌐 *IP:* ${d.query}\n🏳️ *País:* ${d.country} (${d.countryCode})\n🏙️ *Ciudad:* ${d.city}, ${d.regionName}\n📡 *ISP:* ${d.isp}\n🕒 *TZ:* ${d.timezone}`);
+        if (!d.success) return reply('❌ IP no encontrada.');
+        await reply(`🌐 *IP:* ${d.ip}\n🏳️ *País:* ${d.country} (${d.country_code})\n🏙️ *Ciudad:* ${d.city}\n🏢 *ISP:* ${d.connection?.isp || 'N/A'}`);
       } else if (command === 'whois') {
-        const dom = (args[0] || '').replace(/^https?:\/\//i, '').split('/')[0].trim();
+        const dom = (args[0] || '').replace(/^https?:\/\//, '').split('/')[0];
         if (!dom) return reply('🔎 Usa: `!whois <dominio.com>`');
-        const r = await fetch(`https://rdap.org/domain/${encodeURIComponent(dom)}`);
-        if (!r.ok) return reply('❌ No encontré datos WHOIS/RDAP para ese dominio.');
+        const r = await fetch(`https://rdap.verisign.com/com/v1/domain/${encodeURIComponent(dom)}`);
+        if (!r.ok) return reply('❌ No pude consultar ese dominio.');
         const d = await r.json();
-        const eventos = (d.events || []).map((e) => `• ${e.eventAction}: ${e.eventDate}`).join('\n');
-        await reply(`🔎 *Dominio:* ${d.ldhName || dom}\n📌 *Estado:* ${(d.status || []).join(', ')}\n${eventos}`.slice(0, 3800));
+        await reply(`🌍 *Dominio:* ${d.ldhName || dom}\n📌 *Estado:* ${(d.status || []).join(', ') || 'Activo'}`);
       } else if (command === 'dns') {
-        const dom = (args[0] || '').trim();
+        const dom = (args[0] || '').replace(/^https?:\/\//, '').split('/')[0];
         const tipo = (args[1] || 'A').toUpperCase();
-        if (!dom) return reply('🧭 Usa: `!dns <dominio.com> [A|AAAA|MX|TXT|NS]`');
+        if (!dom) return reply('📡 Usa: `!dns <dominio.com> [A|AAAA|MX|TXT|NS]`');
         const r = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(dom)}&type=${encodeURIComponent(tipo)}`);
         const d = await r.json();
-        const ans = (d.Answer || []).map((a) => `• \`${a.data}\` (TTL ${a.TTL}s)`).join('\n');
-        await reply(ans ? `🧭 *DNS ${tipo} de ${dom}:*\n${ans}` : `❌ Sin registros ${tipo} para ${dom}.`);
+        const ans = (d.Answer || []).map((a) => `• ${a.data}`).join('\n');
+        await reply(`📡 *DNS (${tipo}) ${dom}:*\n${ans || 'Sin registros'}`);
       } else if (command === 'http') {
-        const url = (args[0] || '').trim();
-        if (!/^https?:\/\//i.test(url)) return reply('🌍 Usa: `!http <https://url>`');
+        const u = (args[0] || '').trim();
+        if (!/^https?:\/\//i.test(u)) return reply('🌍 Usa: `!http https://ejemplo.com`');
         const t0 = Date.now();
-        const r = await fetch(url, { method: 'HEAD', redirect: 'follow' });
-        await reply(`🌍 *${url}*\n📊 *Status:* ${r.status} ${r.statusText}\n⚡ *Tiempo:* ${Date.now() - t0} ms\n📦 *Content-Type:* ${r.headers.get('content-type') || 'N/A'}`);
+        const r = await fetch(u, { method: 'HEAD' });
+        await reply(`🌍 *URL:* ${u}\n📶 *Status:* ${r.status} ${r.statusText}\n⚡ *Tiempo:* ${Date.now() - t0} ms`);
       } else if (command === 'acortar') {
-        const url = (args[0] || '').trim();
-        if (!/^https?:\/\//i.test(url)) return reply('✂️ Usa: `!acortar <https://url>`');
-        const r = await fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(url)}`);
-        const shortUrl = await r.text();
-        await reply(`✂️ *Link corto:* ${shortUrl}`);
-      } else if (command === 'color') {
-        const hex = (args[0] || '').replace('#', '').trim();
-        if (!/^[0-9a-f]{6}$/i.test(hex)) return reply('🎨 Usa: `!color #FF5500`');
-        const r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), b = parseInt(hex.slice(4, 6), 16);
-        await reply(`🎨 *HEX:* \`#${hex.toUpperCase()}\`\n🧪 *RGB:* \`rgb(${r}, ${g}, ${b})\``);
-      } else if (command === 'edad') {
-        const anio = Number(args[0]);
-        const actual = new Date().getFullYear();
-        if (!anio || anio < 1900 || anio > actual) return reply('🎂 Usa: `!edad <año de nacimiento>`');
-        await reply(`🎂 Tienes aproximadamente *${actual - anio}* años.`);
-      } else if (command === 'diasvividos') {
-        const f = new Date((args[0] || '').trim());
-        if (Number.isNaN(f.getTime())) return reply('📆 Usa: `!diasvividos YYYY-MM-DD`');
-        const dias = Math.floor((Date.now() - f.getTime()) / 86400000);
-        await reply(`📆 Han pasado *${dias.toLocaleString('es-PY')}* días desde ${args[0]}.`);
+        const u = (args[0] || '').trim();
+        if (!/^https?:\/\//i.test(u)) return reply('✂️ Usa: `!acortar https://ejemplo.com/largo`');
+        const r = await fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(u)}`);
+        const corto = await r.text();
+        await reply(`✂️ *Enlace corto:* ${corto}`);
+      } else if (command === 'stats') {
+        const mem = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
+        const up = Math.floor(process.uptime());
+        await reply(`📊 *${esSub ? (subbot_name || bot_name) : bot_name}*\n• *RAM:* ${mem} MB\n• *Uptime:* ${up}s\n• *Node:* ${process.version}`);
+      } else if (command === 'chatinfo') {
+        if (!from.endsWith('@g.us')) return reply('ℹ️ Este chat es privado.');
+        const meta = await sock.groupMetadata(from);
+        await reply(`👥 *Grupo:* ${meta.subject}\n🆔 *JID:* ${from}\n👤 *Miembros:* ${meta.participants.length}`);
+      } else if (command === 'admins') {
+        if (!from.endsWith('@g.us')) return reply('ℹ️ Solo en grupos.');
+        const meta = await sock.groupMetadata(from);
+        const admins = meta.participants.filter((p) => p.admin).map((p) => p.id);
+        await sock.sendMessage(from, {
+          text: `🛡️ *Admins (${admins.length}):*\n${admins.map((id) => `@${id.split('@')[0]}`).join('\n')}`,
+          mentions: admins
+        }, { quoted: msg });
       } else if (command === 'yo') {
         const jid = msg.key.participant || msg.key.remoteJid;
-        await reply(`👤 *Nombre:* ${msg.pushName || 'Sin nombre'}\n🆔 *JID:* \`${jid}\``);
+        await reply(`🪪 *Nombre:* ${msg.pushName || 'N/A'}\n📱 *JID:* \`${jid}\``);
       } else if (command === 'jid') {
         const ctx = contenido.extendedTextMessage?.contextInfo;
-        const target = ctx?.mentionedJid?.[0] || ctx?.participant || msg.key.participant || msg.key.remoteJid;
+        const target = ctx?.participant || ctx?.mentionedJid?.[0] || from;
         await reply(`🆔 \`${target}\``);
-      } else if (command === 'chatinfo') {
-        await reply(`💬 *Chat JID:* \`${from}\`\n📌 *Tipo:* ${from.endsWith('@g.us') ? 'Grupo' : 'Privado'}`);
-      } else if (command === 'admins') {
-        if (!from.endsWith('@g.us')) return reply('❌ Este comando es solo para grupos.');
-        const meta = await sock.groupMetadata(from);
-        const admins = meta.participants.filter((p) => p.admin);
-        await sock.sendMessage(from, {
-          text: `👑 *Admins de ${meta.subject}:*\n\n` + admins.map((a) => `• @${a.id.split('@')[0]}`).join('\n'),
-          mentions: admins.map((a) => a.id)
-        }, { quoted: msg });
-      } else if (command === 'stats') {
-        const up = process.uptime();
-        const h = Math.floor(up / 3600), m = Math.floor((up % 3600) / 60), s = Math.floor(up % 60);
-        const ram = (process.memoryUsage().rss / 1024 / 1024).toFixed(1);
-        await reply(`🤖 *Estado del Bot*\n⏱️ *Uptime:* ${h}h ${m}m ${s}s\n💾 *RAM:* ${ram} MB\n🟢 *Node:* ${process.version}`);
       } else if (command === 'say') {
         if (!q) return reply('🗣️ Usa: `!say <mensaje>`');
         await sock.sendMessage(from, { text: q });
-      } else if (command === 'reaccionar') {
-        const ctx = contenido.extendedTextMessage?.contextInfo;
-        const emoji = (args[0] || '👍').trim();
-        if (!ctx?.stanzaId) return reply('✨ Responde a un mensaje con `!reaccionar 🔥`');
-        await sock.sendMessage(from, {
-          react: { text: emoji, key: { remoteJid: from, id: ctx.stanzaId, participant: ctx.participant } }
-        });
       } else if (command === 'borrar') {
         const ctx = contenido.extendedTextMessage?.contextInfo;
-        if (!ctx?.stanzaId) return reply('🗑️ Responde a un mensaje del bot con `!borrar`');
+        if (!ctx?.stanzaId) return reply('🗑️ Responde a un mensaje del bot con `!borrar`.');
         await sock.sendMessage(from, {
           delete: { remoteJid: from, fromMe: true, id: ctx.stanzaId, participant: ctx.participant }
         });
-      // ── COMANDOS DE ADMINISTRACIÓN DE GRUPOS ─────────────────────────────
-      } else if (command === 'kick' || command === 'ban') {
+      } else if (command === 'reaccionar') {
+        const ctx = contenido.extendedTextMessage?.contextInfo;
+        const emoji = args[0] || '⚡';
+        if (!ctx?.stanzaId) return reply('😀 Responde a un mensaje con `!reaccionar ⚡`.');
+        await sock.sendMessage(from, {
+          react: { text: emoji, key: { remoteJid: from, id: ctx.stanzaId, participant: ctx.participant } }
+        });
+      } else if (command === 'edad') {
+        const anio = Number(args[0]);
+        const actual = new Date().getFullYear();
+        if (!anio || anio < 1900 || anio > actual) return reply('🎂 Usa: `!edad <año_nacimiento>`');
+        await reply(`🎂 Tienes aprox. *${actual - anio}* años.`);
+      } else if (command === 'diasvividos') {
+        const fechaStr = args[0];
+        if (!fechaStr) return reply('📆 Usa: `!diasvividos YYYY-MM-DD`');
+        const nac = new Date(fechaStr);
+        if (Number.isNaN(nac.getTime())) return reply('❌ Fecha inválida. Usa `YYYY-MM-DD`.');
+        const dias = Math.floor((Date.now() - nac.getTime()) / (1000 * 60 * 60 * 24));
+        await reply(`📆 Has vivido aprox. *${dias.toLocaleString('es-PY')}* días.`);
+      }
+      else if (command === 'subbot') {
+        if (esSub) { await reply('❌ Los subbots no pueden crear otros subbots. Usa el bot principal.'); continue; }
+        const numeroSub = limpiarNumero(args[0]);
+        if (!numeroSub) { await reply('🤖 Usa: `!subbot <numero con código de país>`\nEj: `!subbot 595981123456`'); continue; }
+
         try {
-          const senderJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const check = await verificarPermisosGrupo(sock, from, senderJid);
-          if (!check.ok) { await reply(check.error); continue; }
-
-          const objetivo = obtenerUsuarioObjetivo(msg, contenido, args);
-          if (!objetivo) { await reply('⚠️ Menciona o responde al usuario que quieres expulsar.'); continue; }
-
-          const objNum = normalizarNumeroJid(objetivo);
-          if (objNum === check.botNum) { await reply('❌ No puedo expulsarme a mí mismo.'); continue; }
-          if (check.ownerJid && objNum === normalizarNumeroJid(check.ownerJid)) {
-            await reply('❌ No se puede expulsar al creador del grupo.');
-            continue;
-          }
-
-          await sock.groupParticipantsUpdate(from, [objetivo], 'remove');
-          await sock.sendMessage(from, {
-            text: `👢 @${objNum} fue expulsado del grupo.`,
-            mentions: [objetivo]
-          }, { quoted: msg });
+          const [existe] = await sock.onWhatsApp(numeroSub);
+          if (!existe?.exists) { await reply('❌ Ese número no existe en WhatsApp.'); continue; }
         } catch (e) {
-          console.error('[kick]:', e);
-          await reply(`❌ No pude expulsar al usuario: ${e.message || 'error desconocido'}`);
+          console.error('[subbot onWhatsApp]:', e.message);
         }
 
-      } else if (command === 'add') {
+        await reply('⏳ Generando código de vinculación...');
         try {
-          const senderJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const check = await verificarPermisosGrupo(sock, from, senderJid);
-          if (!check.ok) { await reply(check.error); continue; }
-
-          const numero = (q || '').replace(/\D/g, '');
-          if (numero.length < 7) {
-            await reply('⚠️ Escribe el número con código de país. Ej: `!add 595981123456`');
-            continue;
-          }
-
-          const nuevoJid = `${numero}@s.whatsapp.net`;
-          await sock.groupParticipantsUpdate(from, [nuevoJid], 'add');
-          await sock.sendMessage(from, {
-            text: `✅ Se intentó agregar a @${numero} al grupo.`,
-            mentions: [nuevoJid]
-          }, { quoted: msg });
-        } catch (e) {
-          console.error('[add]:', e);
-          await reply(`❌ No pude agregar el número (puede tener privacidad activada): ${e.message || 'error'}`);
-        }
-
-      } else if (command === 'setadmin' || command === 'promote') {
-        try {
-          const senderJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const check = await verificarPermisosGrupo(sock, from, senderJid);
-          if (!check.ok) { await reply(check.error); continue; }
-
-          const objetivo = obtenerUsuarioObjetivo(msg, contenido, args);
-          if (!objetivo) { await reply('⚠️ Menciona o responde al usuario que quieres hacer admin.'); continue; }
-
-          await sock.groupParticipantsUpdate(from, [objetivo], 'promote');
-          await sock.sendMessage(from, {
-            text: `👑 @${normalizarNumeroJid(objetivo)} ahora es administrador del grupo.`,
-            mentions: [objetivo]
-          }, { quoted: msg });
-        } catch (e) {
-          console.error('[setadmin]:', e);
-          await reply(`❌ No pude dar admin: ${e.message || 'error'}`);
-        }
-
-      } else if (command === 'deladmin' || command === 'demote') {
-        try {
-          const senderJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const check = await verificarPermisosGrupo(sock, from, senderJid);
-          if (!check.ok) { await reply(check.error); continue; }
-
-          const objetivo = obtenerUsuarioObjetivo(msg, contenido, args);
-          if (!objetivo) { await reply('⚠️ Menciona o responde al admin al que quieres quitar permisos.'); continue; }
-
-          const objNum = normalizarNumeroJid(objetivo);
-          if (check.ownerJid && objNum === normalizarNumeroJid(check.ownerJid)) {
-            await reply('❌ No se le puede quitar admin al creador del grupo.');
-            continue;
-          }
-
-          await sock.groupParticipantsUpdate(from, [objetivo], 'demote');
-          await sock.sendMessage(from, {
-            text: `📉 @${objNum} ya no es administrador.`,
-            mentions: [objetivo]
-          }, { quoted: msg });
-        } catch (e) {
-          console.error('[deladmin]:', e);
-          await reply(`❌ No pude quitar admin: ${e.message || 'error'}`);
-        }
-
-      } else if (command === 'grupo') {
-        try {
-          const senderJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const check = await verificarPermisosGrupo(sock, from, senderJid);
-          if (!check.ok) { await reply(check.error); continue; }
-
-          const accion = (args[0] || '').toLowerCase();
-          if (accion === 'cerrar') {
-            await sock.groupSettingUpdate(from, 'announcement');
-            await reply('🔒 *Grupo cerrado:* ahora solo los administradores pueden enviar mensajes.');
-          } else if (accion === 'abrir') {
-            await sock.groupSettingUpdate(from, 'not_announcement');
-            await reply('🔓 *Grupo abierto:* todos los participantes pueden enviar mensajes.');
-          } else if (accion === 'bloquear') {
-            await sock.groupSettingUpdate(from, 'locked');
-            await reply('🔐 *Info del grupo bloqueada:* solo admins pueden editar nombre/foto/descripción.');
-          } else if (accion === 'editar') {
-            await sock.groupSettingUpdate(from, 'unlocked');
-            await reply('📝 *Info del grupo desbloqueada:* todos pueden editar la info del grupo.');
-          } else {
-            await reply('⚙️ Usa: `!grupo abrir`, `!grupo cerrar`, `!grupo bloquear` o `!grupo editar`');
-          }
-        } catch (e) {
-          console.error('[grupo]:', e);
-          await reply(`❌ No pude cambiar la configuración del grupo: ${e.message || 'error'}`);
-        }
-
-      } else if (command === 'setname') {
-        try {
-          const senderJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const check = await verificarPermisosGrupo(sock, from, senderJid);
-          if (!check.ok) { await reply(check.error); continue; }
-
-          if (!q) { await reply('✏️ Usa: `!setname <nuevo nombre del grupo>`'); continue; }
-          await sock.groupUpdateSubject(from, q);
-          await reply(`✅ Nombre del grupo actualizado a: *${q}*`);
-        } catch (e) {
-          console.error('[setname]:', e);
-          await reply(`❌ No pude cambiar el nombre del grupo: ${e.message || 'error'}`);
-        }
-
-      } else if (command === 'setdesc') {
-        try {
-          const senderJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const check = await verificarPermisosGrupo(sock, from, senderJid);
-          if (!check.ok) { await reply(check.error); continue; }
-
-          if (!q) { await reply('📝 Usa: `!setdesc <nueva descripción>`'); continue; }
-          await sock.groupUpdateDescription(from, q);
-          await reply('✅ Descripción del grupo actualizada.');
-        } catch (e) {
-          console.error('[setdesc]:', e);
-          await reply(`❌ No pude cambiar la descripción: ${e.message || 'error'}`);
-        }
-
-      } else if (command === 'link') {
-        try {
-          const senderJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const check = await verificarPermisosGrupo(sock, from, senderJid);
-          if (!check.ok) { await reply(check.error); continue; }
-
-          const code = await sock.groupInviteCode(from);
-          await reply(`🔗 *Enlace de invitación del grupo:*\nhttps://chat.whatsapp.com/${code}`);
-        } catch (e) {
-          console.error('[link]:', e);
-          await reply(`❌ No pude obtener el enlace: ${e.message || 'error'}`);
-        }
-
-      } else if (command === 'resetlink') {
-        try {
-          const senderJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const check = await verificarPermisosGrupo(sock, from, senderJid);
-          if (!check.ok) { await reply(check.error); continue; }
-
-          const code = await sock.groupRevokeInvite(from);
-          await reply(`♻️ *Enlace restablecido:*\nhttps://chat.whatsapp.com/${code}`);
-        } catch (e) {
-          console.error('[resetlink]:', e);
-          await reply(`❌ No pude restablecer el enlace: ${e.message || 'error'}`);
-        }
-
-      } else if (command === 'hidetag') {
-        try {
-          const senderJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const check = await verificarPermisosGrupo(sock, from, senderJid);
-          if (!check.ok) { await reply(check.error); continue; }
-
-          const textoAviso = q || '📢 *Atención a todos*';
-          const menciones = check.meta.participants.map((p) => p.id);
-          await sock.sendMessage(from, { text: textoAviso, mentions: menciones }, { quoted: msg });
-        } catch (e) {
-          console.error('[hidetag]:', e);
-          await reply(`❌ No pude enviar el aviso: ${e.message || 'error'}`);
-        }
-
-      } else if (command === 'infogrupo') {
-        try {
-          if (!from.endsWith('@g.us')) { await reply('⚠️ Este comando solo funciona en grupos.'); continue; }
-          const meta = await sock.groupMetadata(from);
-          const admins = meta.participants.filter((p) => p.admin);
-          const ownerParticipant = meta.participants.find((p) => p.admin === 'superadmin');
-          const ownerJid = meta.owner || ownerParticipant?.id || '';
-          const creado = meta.creation ? new Date(meta.creation * 1000).toLocaleDateString('es-ES') : 'Desconocido';
-
-          await sock.sendMessage(from, {
-            text:
-              `📋 *INFORMACIÓN DEL GRUPO*\n\n` +
-              `• *Nombre:* ${meta.subject}\n` +
-              `• *ID:* \`${meta.id}\`\n` +
-              `• *Creador:* ${ownerJid ? `@${normalizarNumeroJid(ownerJid)}` : 'Desconocido'}\n` +
-              `• *Creado el:* ${creado}\n` +
-              `• *Participantes:* ${meta.participants.length}\n` +
-              `• *Administradores:* ${admins.length}\n` +
-              `• *Solo admins escriben:* ${meta.announce ? 'Sí 🔒' : 'No 🔓'}\n` +
-              `• *Descripción:*\n${meta.desc || '_Sin descripción_'}`,
-            mentions: ownerJid ? [ownerJid] : []
-          }, { quoted: msg });
-        } catch (e) {
-          console.error('[infogrupo]:', e);
-          await reply(`❌ No pude obtener la información del grupo: ${e.message || 'error'}`);
-        }
-
-      } else if (command === 'del') {
-        try {
-          const senderJid = msg.key.participantAlt || msg.key.participant || msg.key.remoteJid;
-          const check = await verificarPermisosGrupo(sock, from, senderJid);
-          if (!check.ok) { await reply(check.error); continue; }
-
-          const ctx =
-            contenido.extendedTextMessage?.contextInfo ||
-            Object.values(contenido).find((v) => v && typeof v === 'object' && v.contextInfo)?.contextInfo;
-
-          if (!ctx?.stanzaId) {
-            await reply('⚠️ Responde al mensaje que quieres eliminar con `!del`.');
-            continue;
-          }
-
-          await sock.sendMessage(from, {
-            delete: {
-              remoteJid: from,
-              fromMe: false,
-              id: ctx.stanzaId,
-              participant: ctx.participant
-            }
-          });
-        } catch (e) {
-          console.error('[del]:', e);
-          await reply(`❌ No pude borrar ese mensaje: ${e.message || 'error'}`);
-        }
-      } else if (command === 'subbot') {
-        const ahora = Date.now()
-        const tiempoPasado = ahora - ultimate
-        if (tiempoPasado < cold) return reply("Debes esperar 10 segundos antes de usar de nuevo este comando.")
-        ultimate = ahora
-        if (esSub) {
-          await reply('❌ Este comando solo se usa en el bot principal.');
-          continue;
-        }
-        const num = limpiarNumero(args[0]);
-        if (num.length < 8 || num.length > 15) {
-          await reply('🤖 Usa: `!subbot <número con código de país>`\nEjemplo: `!subbot 595981123456`');
-          continue;
-        }
-        await reply(`⏳ Generando código de vinculación para *${num}*...`);
-        try {
-          await crearSubBot(num, async (code, err) => {
-            if (err || !code) {
-              await reply(`❌ No se pudo vincular *${num}*: ${err?.message || 'error'}`);
+          await crearSubBot(numeroSub, async (code, err) => {
+            if (!code) {
+              await sock.sendMessage(from, { text: '❌ No pude generar el código. Intenta de nuevo en unos minutos.' }, { quoted: msg });
               return;
             }
             const bonito = String(code).match(/.{1,4}/g).join('-');
-            await reply(
-              `🤖 *SUBBOT ${num}*\n\n` +
-              `🔑 *Código:* \`${bonito}\`\n\n` +
-              `En el WhatsApp de ese número ve a:\n` +
-              `*Ajustes → Dispositivos vinculados → Vincular con el número de teléfono*\n` +
-              `e ingresa el código. (Expira en ~1 minuto)`
-            );
+            console.log(`Código subbot ${numeroSub} (pedido por ${msg.pushName || 'Desconocido'}): ${bonito}`);
+            await sock.sendMessage(from, {
+              text:
+                `🤖 *SUBBOT*\n\nTu código: *${bonito}*\n\n` +
+                `1. Abre WhatsApp en +${numeroSub}\n` +
+                `2. Ajustes → Dispositivos vinculados\n` +
+                `3. Vincular con el número de teléfono\n` +
+                `4. Escribe el código\n\n_Tienes ~1 minuto antes de que expire._`
+            }, { quoted: msg });
           });
         } catch (e) {
           await reply(`❌ ${e.message}`);
         }
-
-      } else if (command === 'subbots') {
-        if (!esOwner) { await reply('No eres dueño del bot.'); continue; }
+      }
+      else if (command === 'subbots') {
+        if (!esOwnerGlobal) { await reply('❌ Solo el dueño puede ver la lista.'); continue; }
         const lista = [...subBots.keys()];
         await reply(lista.length
-          ? `🤖 *Subbots activos (${lista.length}/${MAX_SUBBOTS}):*\n` + lista.map((n, i) => `${i + 1}. \`${n}\``).join('\n')
-          : '📭 No hay subbots activos.');
+          ? `🤖 *SUBBOTS (${lista.length}/${MAX_SUBBOTS}):*\n` + lista.map((n) => `• +${n}`).join('\n')
+          : '🤖 No hay subbots activos.');
+      }
 
+      else if(command === "random-link")
+      {
+        try {
+          const res = await fetch('https://www.boredapi.com/api/activity');
+          const json = await res.json();
+          await sock.sendMessage(from, { text: `✔ Link: ${json.link || 'No encontrado'}` });
+        } catch (e) {
+          console.error('[random-link]:', e.message);
+          await reply('❌ No pude obtener una actividad en este momento.');
+        }
+      }
+
+      else if (command === 'music') {
+        let archivo;
+        try {
+          const consulta = (q || obtenerTextoCitado(contenido)).trim();
+          if (!consulta) {
+            await reply('🎵 Usa: `!music <nombre de canción o URL de YouTube>`');
+            continue;
+          }
+
+          await reply(`⏳ \`Buscando y descargando audio:\` *${consulta}*`);
+          const entradaYt = /^https?:\/\//i.test(consulta) ? consulta : `ytsearch1:${consulta}`;
+          const baseTmp = path.join(os.tmpdir(), `music_${Date.now()}_${Math.random().toString(36).slice(2)}`);
+
+          await execFileAsync('yt-dlp', [
+            '--no-playlist',
+            '--extract-audio',
+            '--audio-format', 'mp3',
+            '--audio-quality', '0',
+            '-o', `${baseTmp}.%(ext)s`,
+            entradaYt
+          ], { timeout: 120000 });
+
+          archivo = `${baseTmp}.mp3`;
+          if (!fs.existsSync(archivo)) throw new Error('No se generó el archivo MP3.');
+
+          const audioBuffer = await fsp.readFile(archivo);
+          await sock.sendMessage(
+            from,
+            {
+              audio: audioBuffer,
+              mimetype: 'audio/mpeg',
+              ptt: false
+            },
+            { quoted: msg }
+          );
+        } catch (e) {
+          console.error('[music]:', e);
+          await reply('❌ No pude descargar esa canción. Intenta con otro nombre o enlace.');
+        } finally {
+          if (archivo) {
+            try { fs.rmSync(archivo, { force: true }); } catch {}
+          }
+        }
+      }
+
+      else if (command === 'ship') {
+        const ctxShip = contenido?.extendedTextMessage?.contextInfo;
+        const mencionn = ctxShip?.mentionedJid || [];
+        if (mencionn.length < 2) {
+          await reply('Debes mencionar a dos personas para shipear.');
+          continue;
+        }
+        const p1 = mencionn[0];
+        const p2 = mencionn[1];
+        const n1 = String(p1).split('@')[0].split(':')[0];
+        const n2 = String(p2).split('@')[0].split(':')[0];
+        const ra_ship = Math.floor(Math.random() * 101);
+        sock.sendMessage(
+          from,
+          {
+            text: `💘 El % de amor entre @${n1} y @${n2} es: *${ra_ship}%*`,
+            mentions: [p1, p2]
+          },
+          { quoted: msg }
+        );
+      
+      } else if (command === 'crear-comando') {
+                if (!esOwner) {
+                  await reply('❌ Solo el dueño del bot puede crear comandos dinámicos.');
+                  continue;
+                }
+
+                const partes = q.trim().split(/\s+/);
+                const nombreCmd = (partes.shift() || '').toLowerCase().replace(/^!/, '');
+                const codigoCrudo = partes.join(' ').trim();
+
+                if (!nombreCmd || !codigoCrudo) {
+                  await reply('⚡ Usa: `!crear-comando <nombre> <1 a 5 sentencias separadas por ;>`\nEj: `!crear-comando saludo await reply("¡Hola!"); await sock.sendMessage(from, { text: "Todo listo ⚡" })`');
+                  continue;
+                }
+
+                const sentencias = codigoCrudo
+                  .split(';')
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+
+                
+              
+
+                const codigoFinal = sentencias.join('; ');
+                const docCustom = leerDoc('comandos_custom', {});
+                docCustom[botId] = docCustom[botId] || {};
+                docCustom[botId][nombreCmd] = {
+                  codigo: codigoFinal,
+                  creadoEn: Date.now()
+                };
+                guardarDoc('comandos_custom', docCustom);
+
+                await reply(`✅ Comando \`!${nombreCmd}\` creado (${sentencias.length}/5 sentencias) y agregado al menú.`);
+              
+              } else if ((leerDoc('comandos_custom', {})[botId] || {})[command]) {
+                const itemCmd = leerDoc('comandos_custom', {})[botId][command];
+                try {
+                  const fnDinamica = new Function(
+                    'sock', 'msg', 'from', 'reply', 'args', 'q', 'contenido', 'esOwner', 'botId',
+                    `return (async () => { ${itemCmd.codigo} })();`
+                  );
+                  await fnDinamica(sock, msg, from, reply, args, q, contenido, esOwner, botId);
+                } catch (e) {
+                  console.error(`[custom:${command}]:`, e);
+                  await reply(`❌ Error al ejecutar \`!${command}\`: ${e.message}`);
+                }
+              
+      } else if (command === 'borrar-comando') {
+          if (!esOwner) {
+            await reply('❌ Solo el dueño del bot puede borrar comandos dinámicos.');
+            continue;
+          }
+
+          const nombreCmd = (q || '').trim().toLowerCase().replace(/^!/, '');
+          if (!nombreCmd) {
+            await reply('🗑️ Usa: `!borrar-comando <nombre>`');
+            continue;
+          }
+
+          const docCustom = leerDoc('comandos_custom', {});
+          docCustom[botId] = docCustom[botId] || {};
+
+          if (!docCustom[botId][nombreCmd]) {
+            await reply(`❌ No existe un comando custom llamado \`!${nombreCmd}\` en este bot.`);
+            continue;
+          }
+
+          delete docCustom[botId][nombreCmd];
+          guardarDoc('comandos_custom', docCustom);
+
+          await reply(`🗑️ Comando \`!${nombreCmd}\` eliminado y quitado del menú.`);
+
+        } else if (command === 'listar-comandos') {
+          if (!esOwner) {
+            await reply('❌ Solo el dueño del bot puede ver la lista de comandos custom.');
+            continue;
+          }
+
+          const cmds = Object.keys((leerDoc('comandos_custom', {})[botId]) || {});
+          if (!cmds.length) {
+            await reply('🧩 No tienes comandos custom creados en este bot.');
+            continue;
+          }
+
+          await reply(`🧩 *Comandos custom (${cmds.length}):*\n` + cmds.map((c) => `• !${c}`).join('\n'));
+        }
+      else if(command === "reiniciar")
+      {
+        let ahora = Date.now()
+        let tiempoPasado1 = ahora - ultimate
+        if(tiempoPasado1 < cold)
+        {
+          await reply("`Debes esperar 10 segundos para volver a utilizar este comando.`")
+          continue
+        }
+        ultimate = ahora
+
+        if (!esOwner)
+        {
+          await reply("`Solo el dueño del bot/subbot puede utilizar este comando.`")
+          continue
+        }
+        await reply(`${esSub ? (subbot_name || bot_name) : bot_name} ha sido reiniciado.`)
+        setTimeout(() => {
+          process.exit(1)
+        }, 1000)
       } else if (command === 'delsubbot') {
-        const num = limpiarNumero(args[0]);
-        if (!num) { await reply('❌ Usa: `!delsubbot <número>`'); continue; }
-        if (!esOwner && senderN !== num) { await reply('❌ Solo el dueño o el propio subbot puede eliminarlo.'); continue; }
-        const ok = await eliminarSubBot(num);
-        await reply(ok ? `🗑️ Subbot *${num}* desconectado y eliminado.` : `❌ No existe el subbot *${num}*.`);
+        const numeroSub = limpiarNumero(args[0]);
+        if (!numeroSub) { await reply('🗑️ Usa: `!delsubbot <numero>`'); continue; }
+        if (!(esOwnerGlobal || senderN === numeroSub)) {
+          await reply('❌ Solo el dueño o el mismo número del subbot pueden eliminarlo.');
+          continue;
+        }
+        const ok = await eliminarSubBot(numeroSub);
+        await reply(ok ? `✅ Subbot +${numeroSub} eliminado.` : '❌ Ese número no es un subbot.');
       }
 
-      } catch (e) {
-        console.error('Error procesando mensaje:', e);
+      } catch (err) {
+        console.error(`Error Con ${bot_name || subbot_name} BOT!:`, err);
       }
+
     }
-  });
+  })
 }
 
 (async () => {
   await conectarMongo();
-  await Promise.all([
-    cargarDoc('datos', {}),
-    cargarDoc('tratos', { tratos: {} }),
-    cargarDoc('numero', { number: '' }),
-    cargarDoc('listc', { list: '' }),
-    cargarDoc('menumedia', {}),
-    cargarDoc('economia', { users: {}, grupos: {} }),
-    cargarDoc('recordatorios', []),
-    cargarDoc('duelos', { users: {} }),
-    cargarDoc('gacha', { users: {} }),
-    cargarDoc('anime_custom', []),
-    cargarDoc('cmd100_data', { grupos: {}, users: {}, global: { stats: {} } }),
-    cargarDoc('comandos_custom', {}),
-    cargarDoc('clanes_data', { clanes: {}, muertosClan: {} }),
-    cargarDoc('casamientos_data', { parejas: {} }),
-  ]);
-
-  leerbot = leerDatos();
-  bot_name = leerbot['name'] ?? 'ZUNO BOT';
-  subbot_name = leerbot['subbotname'] ?? 'ZUNO SUBBOT';
-
+  await cargarDoc('datos', {});
+  await cargarDoc('comandos_custom', {});
+  await cargarDoc('tratos', { tratos: {} });
+  await cargarDoc('numero', { number: '' });
+  await cargarDoc('listc', { list: '' });
+  await cargarDoc('menumedia', {});
+  await cargarDoc('economia', { users: {} });   // extras: economía
+  await cargarDoc('extras', {});                // extras: antilink por grupo + recordatorios
+  await cargarDoc('cmd100_data', {});            // 100 comandos adicionales
   extras.iniciar();
+  leerbot = leerDatos();
+  bot_name = leerbot.name;
+  subbot_name = leerbot.subbotname;
   await leonBotStart();
   await restaurarSubBots();
-})().catch((e) => console.error('Error iniciando bot:', e));
+})().catch((e) => console.error('Error al iniciar:', e));
+process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e));
+process.on('uncaughtException', (e) => console.error('uncaughtException:', e));
