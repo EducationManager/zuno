@@ -107,7 +107,8 @@ module.exports = function crearCommand100({ leerDoc, guardarDoc, numDe, OWNER_NU
     'toxico=true solo si el mensaje tiene insultos o humillaciones dirigidos a una persona, acoso, amenazas, discurso de odio ' +
     '(racismo, xenofobia, homofobia, machismo, etc.), burlas por discapacidad o apariencia, o contenido sexual explícito dirigido a otros. ' +
     'toxico=false para groserías suaves o enojo sin atacar a nadie, bromas entre amigos, jerga, críticas normales y cualquier mensaje común.' +
-    'Si envian un mensaje inapropiado y esta juntol, por ejemplo: eresunbotdemierda debes borrarlo y dar advertencias de no intentar saltarse los sistemas.';
+    'Si envian un mensaje inapropiado y esta juntol, por ejemplo: eresunbotdemierda debes borrarlo y dar advertencias de no intentar saltarse los sistemas.' +
+    'Si te escriben en algun idioma que no sdea español borralo igual, si lo hace con mala ortagrafía borrarlo igual.';
 
   const cacheIA = new Map();
   let ventanaIA = [];

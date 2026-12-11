@@ -1508,14 +1508,14 @@ async function manejarAudioPendiente({ sock, msg, from }) {
 async function comandoSaudio({ sock, msg, from, reply }) {
   limpiarSesionesSaudio();
   if (!soporteAudioStickerOk) {
-    return reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Stickers con sonido no disponibles: ${errorSoporteAudioSticker}`);
+    return reply(`❌ Stickers con sonido no disponibles: ${errorSoporteAudioSticker}`);
   }
 
-  const uso = '⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n 🎧 *STICKER CON SONIDO*\n\nResponde a un video, imagen o sticker con *!saudio*.\n• Video con sonido: uso sus primeros 5 segundos de audio.\n• Imagen, sticker o video sin sonido: te pediré una nota de voz (máx. 10 s).';
+  const uso = ' 🎧 *STICKER CON SONIDO*\n\nResponde a un video, imagen o sticker con *!saudio*.\n• Video con sonido: uso sus primeros 5 segundos de audio.\n• Imagen, sticker o video sin sonido: te pediré una nota de voz (máx. 10 s).';
   const media = buscarMedia(msg);
   if (!media) return reply(uso);
   if (!media.origen) {
-    return reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No pude descargar ese archivo (se envió antes de que el bot estuviera activo).\nEnvíalo de nuevo con !saudio en el pie de foto.');
+    return reply('❌ No pude descargar ese archivo (se envió antes de que el bot estuviera activo).\nEnvíalo de nuevo con !saudio en el pie de foto.');
   }
 
   const inyectarMeta = (buf) => {
@@ -1542,7 +1542,7 @@ async function comandoSaudio({ sock, msg, from, reply }) {
         animado: Boolean(media.info.isAnimated),
         expira: Date.now() + SESION_TTL_MS
       });
-      return reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🎨 Sticker listo. Envíame ahora un *audio de máximo ${SEG_AUDIO_MAX} segundos* (nota de voz o archivo de audio).\n⏱️ Tienes 2 minutos.`);
+      return reply(`🎨 Sticker listo. Envíame ahora un *audio de máximo ${SEG_AUDIO_MAX} segundos* (nota de voz o archivo de audio).\n⏱️ Tienes 2 minutos.`);
     }
 
     const esVideo = media.tipo === 'videoMessage';
@@ -1566,10 +1566,10 @@ async function comandoSaudio({ sock, msg, from, reply }) {
       animado: esVideo,
       expira: Date.now() + SESION_TTL_MS
     });
-    return reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🖼️ Sticker listo. Envíame ahora un *audio de máximo ${SEG_AUDIO_MAX} segundos* (nota de voz o archivo de audio).\n⏱️ Tienes 2 minutos.`);
+    return reply(`🖼️ Sticker listo. Envíame ahora un *audio de máximo ${SEG_AUDIO_MAX} segundos* (nota de voz o archivo de audio).\n⏱️ Tienes 2 minutos.`);
   } catch (e) {
     console.error('[saudio] error:', e);
-    return reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No pude preparar el sticker con sonido.\n_Detalle: ' + String(e.message || e).slice(0, 250) + '_');
+    return reply('❌ No pude preparar el sticker con sonido.\n_Detalle: ' + String(e.message || e).slice(0, 250) + '_');
   }
 
 }
@@ -1893,7 +1893,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           if (!esOwner) { await reply('No eres dueño del bot.'); continue; }
           const on = command === 'activarbot';
           setAjuste(botId, { activo: on });
-          await reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nBOT STATUS: *${on ? 'ACTIVADO' : 'DESACTIVADO'}*`);
+          await reply(`BOT STATUS: *${on ? 'ACTIVADO' : 'DESACTIVADO'}*`);
           continue;
         }
 
@@ -2380,11 +2380,11 @@ if (command === 'setmenu' || command === 'resetmenu') {
           await reply(`⚡ *_Games_* ⚡\n\n${result}`);
         } else if (command === 'tiktok-audio') {
           if (!q) {
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Uso: !tiktok-audio <tu-video>');
+            await reply('❌ Uso: !tiktok-audio <tu-video>');
             continue;
           }
           if (!q.includes('tiktok.com')) {
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ El link es incorrecto, revisa la ortografía.');
+            await reply('❌ El link es incorrecto, revisa la ortografía.');
             continue;
           }
           await reply('⏳ Extrayendo audio ⏳');
@@ -2392,7 +2392,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             const json = { code: 0, data: await consultarTikwm(q) };
             const audioUrl = json?.data?.music || json?.data?.play;
             if (json?.code !== 0 || !audioUrl) {
-              await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No se pudo extraer el audio.');
+              await reply('❌ No se pudo extraer el audio.');
               continue;
             }
             await sock.sendMessage(from, {
@@ -2402,7 +2402,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             }, { quoted: msg });
           } catch (e) {
             console.error('[tiktok-audio]:', e);
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Error al obtener el audio, inténtalo más tarde.');
+            await reply('❌ Error al obtener el audio, inténtalo más tarde.');
           }
 
       }
@@ -2420,7 +2420,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           meta = await sock.groupMetadata(from);
         } catch(e)
         {
-          return reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nDebes usar este comando en un grupo(Solo si eres dueño del bot)`)
+          return reply(`Debes usar este comando en un grupo(Solo si eres dueño del bot)`)
         }
         const ids = meta.participants.map((p) => p.id);
         const list = ids.map((id) => `@${id.split('@')[0]}`).join(' ');
@@ -2436,7 +2436,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           try {
             const consulta = (q || obtenerTextoCitado(contenido)).trim();
             if (!consulta) {
-              await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🔎 Uso: !tiktoks <búsqueda>');
+              await reply('🔎 Uso: !tiktoks <búsqueda>');
               continue;
             }
             const videos = (await buscarTikTok(consulta, 5)).slice(0, 5);
@@ -2447,20 +2447,20 @@ if (command === 'setmenu' || command === 'resetmenu') {
                 `   👤 @${usuario} · ⏱️ ${formatearDuracion(v.duration) || '—'} · ▶️ ${compactarNumero(v.play_count)}\n` +
                 `   🔗 https://www.tiktok.com/@${usuario}/video/${v.video_id}`;
             });
-            await reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🔎 *TikTok:* ${consulta}\n\n${lineas.join('\n\n')}\n\n_Descarga uno con_ *!tiktok <link>*`);
+            await reply(`🔎 *TikTok:* ${consulta}\n\n${lineas.join('\n\n')}\n\n_Descarga uno con_ *!tiktok <link>*`);
           } catch (e) {
             console.error('[tiktoks]:', e);
-            await reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No pude buscar en TikTok (${String(e.message || 'error').slice(0, 120)}).`);
+            await reply(`❌ No pude buscar en TikTok (${String(e.message || 'error').slice(0, 120)}).`);
           }
         } else if (command === 'tiktok') {
           if (!q) {
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Uso: !tiktok <URL>');
+            await reply('❌ Uso: !tiktok <URL>');
             continue;
           }
 
           else if (!/tiktok\.com/i.test(q))
           {
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ El link es incorrecto');
+            await reply('❌ El link es incorrecto');
             continue;
           }
           try {
@@ -2507,19 +2507,19 @@ if (command === 'setmenu' || command === 'resetmenu') {
             }, { quoted: msg });
           } catch (e) {
             console.error('[tiktok]:', e);
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Ocurrió un error al descargar el video, inténtalo más tarde.');
+            await reply('❌ Ocurrió un error al descargar el video, inténtalo más tarde.');
           }
         } else if (command === 'youtube') {
           let archivo;
           try {
             if (!q) {
-              await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Uso: !youtube <URL>');
+              await reply('❌ Uso: !youtube <URL>');
               continue;
             }
             const parsedUrl = new URL(q.trim());
             const hostsValidos = ['youtube.com', 'www.youtube.com', 'youtu.be', 'm.youtube.com'];
             if (!hostsValidos.includes(parsedUrl.hostname)) {
-              await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Enlace de YouTube inválido.');
+              await reply('❌ Enlace de YouTube inválido.');
               continue;
             }
 
@@ -2540,11 +2540,11 @@ if (command === 'setmenu' || command === 'resetmenu') {
             await sock.sendMessage(from, {
               video,
               mimetype: 'video/mp4',
-              caption: '⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu video ha sido descargado.'
+              caption: 'Tu video ha sido descargado.'
             }, { quoted: msg });
           } catch (error) {
             console.error('YT-DLP:', error);
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Error descargando el video.');
+            await reply('❌ Error descargando el video.');
           } finally {
             if (archivo) {
               try { fs.rmSync(archivo, { force: true }); } catch {}
@@ -2553,10 +2553,10 @@ if (command === 'setmenu' || command === 'resetmenu') {
          } else if (command === 'joke-en' || command === 'joke-es') {
               const lista = command === 'joke-en' ? CHISTES.en : CHISTES.es;
               const [pregunta, respuesta] = lista[Math.floor(Math.random() * lista.length)].split('|');
-              await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n\`${pregunta}\`\n\n\`${respuesta}\``);
+              await reply(`\`${pregunta}\`\n\n\`${respuesta}\``);
         } else if (command === 'dado') {
           const random = Math.floor(Math.random() * 6) + 1;
-          await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n🎲 *El dado cayó en:* \`${random}\``);
+          await reply(`🎲 *El dado cayó en:* \`${random}\``);
         
               
         } else if (command === 'menu') {
@@ -3185,12 +3185,12 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const ahora = Date.now()
           const tiempoPasado = ahora - ultimavez
 
-          if(tiempoPasado < coldown) return reply("⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nDebes esperar 40 segundos.")
+          if(tiempoPasado < coldown) return reply("Debes esperar 40 segundos.")
           ultimavez = ahora
           try {
-            if(!q) return reply("⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nDebes ingresar: !ai <tu-imagen-prompt>")
+            if(!q) return reply("Debes ingresar: !ai <tu-imagen-prompt>")
               const api = `https://image.pollinations.ai/prompt/${encodeURIComponent(q)}?width=512&height=512&seed=&nologo=true`
-              sock.sendMessage(from, {image: {url: api}, caption:'⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu imagen ha sido generada.' }, {quoted:msg})
+              sock.sendMessage(from, {image: {url: api}, caption:'Tu imagen ha sido generada.' }, {quoted:msg})
           } catch(unhandledRejection)
           {
             reply("*_🛠️ HERRAMIENTAS_* \n\nAlgo falló al generar la imagen-")
@@ -3269,23 +3269,23 @@ if (command === 'setmenu' || command === 'resetmenu') {
             '`Grand Theft Auto San Andreas`', '`Batman Arkham Asylum`'
           ];
           const chosen = games[Math.floor(Math.random() * games.length)];
-          await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nTu videojuego aleatorio es: ${chosen}`);
+          await reply(`Tu videojuego aleatorio es: ${chosen}`);
         } else if (command === 'probably') {
           const ctx = contenido.extendedTextMessage?.contextInfo;
           const menci = ctx?.mentionedJid?.[0];
           const autor = msg.key.participant || msg.key.remoteJid;
           if (!menci) {
-            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n`Uso: !probably <@mención>`');
+            await reply('`Uso: !probably <@mención>`');
             continue;
           }
           const opciones = ['`gay`', '`exitoso`', '`inteligente`', '`rico`', '`anti pala supremo`'];
           const elegido = opciones[Math.floor(Math.random() * opciones.length)];
           await sock.sendMessage(from, {
-            text: `⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nEs probable que @${menci.split('@')[0]} sea: ${elegido}`,
+            text: `Es probable que @${menci.split('@')[0]} sea: ${elegido}`,
             mentions: [autor, menci]
           }, { quoted: msg });
         } else if (command === 'help') {
-          await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n`Para ver la lista de comandos, usa: !menu`');
+          await reply('`Para ver la lista de comandos, usa: !menu`');
         } else if (['insultar', 'bofetada', 'escaparse', 'puñetazo', 'abrazar', 'acurrucar', 'besar', 'beso', 'acariciar', 'patada', 'morder', 'cosquillas', 'picar', 'llorar', 'bailar', 'saludar', 'guiñar', 'sonrojar', 'reirse', 'dormir', 'chocar', 'saludo', 'mano', 'alimentar', 'disparar', 'lanzar', 'mirar', 'pensar', 'like', 'enojarse', 'burlarse', 'aburrirse', 'bostezar', 'sonreir', 'puchero', 'facepalm', 'correr', 'tonto'].includes(command)) {
           const ctx = contenido.extendedTextMessage?.contextInfo;
           const mencion = ctx?.mentionedJid?.[0];
@@ -3340,11 +3340,11 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
           const conMencion = !!mencion && soloNum(mencion) !== soloNum(autorJid);
           if (mencion && !conMencion && !act.solo) {
-            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n❌ Menciona a *otra* persona.');
+            await reply('❌ Menciona a *otra* persona.');
             continue;
           }
           if (!conMencion && !act.solo) {
-            await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nEl comando es: !${command} <@mención>`);
+            await reply(`El comando es: !${command} <@mención>`);
             continue;
           }
 
@@ -3394,34 +3394,34 @@ if (command === 'setmenu' || command === 'resetmenu') {
         {
 
           if (!q) {
-            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nEl comando es: !oraculo <tu-pregunta>');
+            await reply('El comando es: !oraculo <tu-pregunta>');
             continue;
           }
           if (!q.includes('¿') && !q.includes('?')) {
-            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nTu pregunta debe contener: ¿ o ?');
+            await reply('Tu pregunta debe contener: ¿ o ?');
             continue;
           }
           const respuestas = ['Sí', 'No', 'Claro', 'Obvio no', 'Obvio sí'];
           const ran = respuestas[Math.floor(Math.random() * respuestas.length)];
-          await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n\`Oráculo:\` *${ran}*`);
+          await reply(`\`Oráculo:\` *${ran}*`);
         } else if (command === 'impostor') {
           if (!q || !['1', '2'].includes(q.trim())) {
-            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nEl comando es: `!impostor <1|2>`\n1 = Aves | 2 = Objetos con pantalla');
+            await reply('El comando es: `!impostor <1|2>`\n1 = Aves | 2 = Objetos con pantalla');
             continue;
           }
           if (q.trim() === '1') {
             const aves = ['Cuervo', 'Águila', 'Gallina', 'Pato', 'Paloma', 'Gorrión', 'Canario', 'Loro', 'Tucán', 'Flamenco', 'Pingüino', 'Búho', 'Colibrí', 'Cisne', 'Halcón'];
             const ave = aves[Math.floor(Math.random() * aves.length)];
-            await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nTu *Ave* es: \`${ave}\`\n\n*Borra este mensaje ("Eliminar para mí").*`);
+            await reply(`Tu *Ave* es: \`${ave}\`\n\n*Borra este mensaje ("Eliminar para mí").*`);
           } else {
             const objetos = ['Televisor', 'Monitor', 'Laptop', 'Smartphone', 'Tablet', 'Smartwatch', 'Nintendo Switch', 'Steam Deck', 'Cámara digital', 'Proyector'];
             const obj = objetos[Math.floor(Math.random() * objetos.length)];
-            await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nTu *Objeto* es: \`${obj}\`\n\n*Borra este mensaje ("Eliminar para mí").*`);
+            await reply(`Tu *Objeto* es: \`${obj}\`\n\n*Borra este mensaje ("Eliminar para mí").*`);
           }
 
         } else if (command === 'trato') {
           if (!q) {
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🤝 Uso: `!trato @usuario <detalle del trato>`\nEjemplo: `!trato @jose me debe 50 dólares`');
+            await reply('🤝 Uso: `!trato @usuario <detalle del trato>`\nEjemplo: `!trato @jose me debe 50 dólares`');
             continue;
           }
 
@@ -3444,7 +3444,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           guardar(db);
 
           await sock.sendMessage(from, {
-            text: `⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🤝 *Trato guardado (#${db.tratos[from].length})*\n\n📝 *Detalle:* ${q}\n👤 *Registrado por:* @${autorJid.split('@')[0]}`,
+            text: `🤝 *Trato guardado (#${db.tratos[from].length})*\n\n📝 *Detalle:* ${q}\n👤 *Registrado por:* @${autorJid.split('@')[0]}`,
             mentions: [autorJid, ...mencionados]
           }, { quoted: msg });
 
@@ -3453,7 +3453,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const listaTratos = db.tratos?.[from] || [];
 
           if (!listaTratos.length) {
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n📭 No hay tratos registrados en este chat.\nUsa `!trato @usuario <detalle>` para agregar uno.');
+            await reply('📭 No hay tratos registrados en este chat.\nUsa `!trato @usuario <detalle>` para agregar uno.');
             continue;
           }
 
@@ -3466,7 +3466,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           });
 
           await sock.sendMessage(from, {
-            text: `⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n📋 *TRATOS PENDIENTES*\n\n${lineas.join('\n\n')}\n\n💡 _Usa \`!pagado <número>\` para cerrar un trato._`,
+            text: `📋 *TRATOS PENDIENTES*\n\n${lineas.join('\n\n')}\n\n💡 _Usa \`!pagado <número>\` para cerrar un trato._`,
             mentions: Array.from(menciones)
           }, { quoted: msg });
 
@@ -3476,7 +3476,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const listaTratos = db.tratos?.[from] || [];
 
           if (Number.isNaN(indice) || indice < 0 || indice >= listaTratos.length) {
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Indica un número válido de trato.\nRevisa la lista con `!tratos` y usa `!pagado <número>`.');
+            await reply('❌ Indica un número válido de trato.\nRevisa la lista con `!tratos` y usa `!pagado <número>`.');
             continue;
           }
 
@@ -3485,23 +3485,23 @@ if (command === 'setmenu' || command === 'resetmenu') {
           guardar(db);
 
           await sock.sendMessage(from, {
-            text: `⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n✅ *Trato cerrado y eliminado:*\n~${eliminado.texto}~`,
+            text: `✅ *Trato cerrado y eliminado:*\n~${eliminado.texto}~`,
             mentions: eliminado.mencionados || []
           }, { quoted: msg });
         }
           else if (command === 'qr-generate') {
           if (!q) {
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nEl comando es: !qr-generate <tu-texto>');
+            await reply('El comando es: !qr-generate <tu-texto>');
             continue;
           }
           if (q.length > 100) {
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu código QR debe tener como máximo 100 caracteres.');
+            await reply('Tu código QR debe tener como máximo 100 caracteres.');
             continue;
           }
           const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=${encodeURIComponent(q)}`;
           await sock.sendMessage(from, {
             image: { url: qrUrl },
-            caption: `⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu QR de: ${q} ha sido generado correctamente.`
+            caption: `Tu QR de: ${q} ha sido generado correctamente.`
           }, { quoted: msg });
         } else if (command === 'stickeraudio') {
           await comandoSaudio({ sock, msg, from, reply });
@@ -3514,7 +3514,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const tipo = ['imageMessage', 'videoMessage'].find((key) => targetMsg?.[key])
             || (/^image\//i.test(targetMsg?.documentMessage?.mimetype || '') ? 'documentMessage' : null);
           if (!tipo) {
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Envía una imagen o video, o responde a uno con !s');
+            await reply('❌ Envía una imagen o video, o responde a uno con !s');
             continue;
           }
 
@@ -3527,7 +3527,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           }
 
           if (quoted && !cacheado && !info.url && !info.directPath) {
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No pude descargar ese archivo (se envió antes de que el bot estuviera activo).\nEnvíalo de nuevo con !s en el pie de foto.');
+            await reply('❌ No pude descargar ese archivo (se envió antes de que el bot estuviera activo).\nEnvíalo de nuevo con !s en el pie de foto.');
             continue;
           }
 
@@ -3601,7 +3601,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             await sock.sendMessage(from, { sticker: ponerExifWebp(sticker, exif) }, { quoted: msg });
           } catch (err) {
             console.error('ERROR STICKER:', err);
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Error creando el sticker.');
+            await reply('❌ Error creando el sticker.');
           } finally {
             for (const f of [entrada, salida]) {
               try { fs.rmSync(f, { force: true }); } catch {}
@@ -3646,7 +3646,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const targetMsg = quoted || contenido;
 
           if (!targetMsg?.videoMessage) {
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Responde a un video o envíalo con `!mp3`.');
+            await reply('❌ Responde a un video o envíalo con `!mp3`.');
             continue;
           }
 
@@ -3698,7 +3698,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const json = await res.json();
           const level = Array.isArray(json) ? json[0] : null;
           if (!level || !level.songLink) {
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n`Sonido no encontrado.`');
+            await reply('`Sonido no encontrado.`');
             continue;
           }
           await reply('⏳ `Descargando audio de GD` ⏳');
@@ -3710,7 +3710,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             }, { quoted: msg });
           } catch (e) {
             console.error('[gdsong]:', e);
-            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n`Sonido no encontrado.`');
+            await reply('`Sonido no encontrado.`');
           }
         } else if (command === 'nosound' || command === 'sinaudio') {
           try {
