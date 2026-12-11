@@ -3196,6 +3196,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             await reply('❌ No encontré la canción completa. Prueba con otro nombre o agrega el artista (ej: `!play medusa funk dj`).');
           }
           continue;
+        }
         else if (command === 'imagen' || command === 'image')
         {
           const ahora = Date.now()
