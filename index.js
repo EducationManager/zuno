@@ -641,66 +641,87 @@ async function mediaBufferAMp3(buffer) {
   }
 }
 
-const play = require('play-dl');
+const ytDlpExec = (() => {
+  try { return require('yt-dlp-exec'); } catch { return null; }
+})();
 
-async function obtenerCancionConYtDlp(consulta) {
-  const consultaLimpia = String(consulta || '').trim();
-  if (!consultaLimpia) {
-    throw new Error('Escribe el nombre de la canción.');
+function parseJsonSeguro(raw) {
+  const txt = String(raw ?? '').trim();
+  if (!txt || txt === 'undefined' || txt === 'null') {
+    throw new Error('Respuesta vacía o no-JSON');
   }
+  return JSON.parse(txt);
+}
 
-  const resultados = await play.search(consultaLimpia, {
-    limit: 1,
-    source: { youtube: 'video' }
-  });
-
-  const video = resultados?.[0];
-  if (!video?.url) {
-    throw new Error('No se encontraron resultados para esa canción.');
-  }
-
-  const titulo = (video.title || consultaLimpia).trim().slice(0, 80);
-  const streamInfo = await play.stream(video.url, { quality: 2 });
+async function obtenerCancionReal(consulta) {
+  const query = String(consulta || '').trim();
+  if (!query) throw new Error('Consulta vacía');
 
   const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
-  const outMp3 = path.join(os.tmpdir(), `play_${id}.mp3`);
+  const tmpDir = path.join(os.tmpdir(), `play_mp3_${id}`);
+  const outMp3 = path.join(tmpDir, 'track.mp3');
+  await fsp.mkdir(tmpDir, { recursive: true });
 
   try {
-    await new Promise((resolve, reject) => {
-      const ff = require('node:child_process').spawn(FFMPEG_BIN, [
-        '-y',
-        '-hide_banner',
-        '-loglevel', 'error',
-        '-i', 'pipe:0',
-        '-vn',
-        '-acodec', 'libmp3lame',
-        '-ab', '128k',
-        '-ar', '44100',
-        outMp3
-      ]);
+    let titulo = query;
 
-      streamInfo.stream.on('error', reject);
-      ff.on('error', reject);
-      ff.on('close', (code) => {
-        if (code === 0) resolve();
-        else reject(new Error(`ffmpeg terminó con código ${code}`));
+    if (ytDlpExec) {
+      // 1) Obtener título sin romper si devuelve vacío
+      try {
+        const metaRaw = await ytDlpExec(`ytsearch1:${query}`, {
+          dumpSingleJson: true,
+          noPlaylist: true,
+          noWarnings: true
+        });
+        const metaObj = typeof metaRaw === 'string' ? parseJsonSeguro(metaRaw) : metaRaw;
+        const first = Array.isArray(metaObj?.entries) ? metaObj.entries[0] : metaObj;
+        if (first?.title) titulo = String(first.title).trim().slice(0, 80);
+      } catch {}
+
+      // 2) Descargar y convertir directo a MP3 usando FFMPEG_BIN
+      await ytDlpExec(`ytsearch1:${query}`, {
+        extractAudio: true,
+        audioFormat: 'mp3',
+        audioQuality: '128K',
+        noPlaylist: true,
+        ffmpegLocation: FFMPEG_BIN,
+        output: path.join(tmpDir, 'track.%(ext)s')
       });
-
-      streamInfo.stream.pipe(ff.stdin);
-    });
-
-    if (!fs.existsSync(outMp3)) {
-      throw new Error('No se generó el archivo MP3');
+    } else {
+      // Respaldo si no instalaste yt-dlp-exec: invocar binario yt-dlp del sistema
+      await execFileAsync(
+        'yt-dlp',
+        [
+          '--no-playlist',
+          '-x',
+          '--audio-format', 'mp3',
+          '--audio-quality', '128K',
+          '--ffmpeg-location', FFMPEG_BIN,
+          '-o', path.join(tmpDir, 'track.%(ext)s'),
+          `ytsearch1:${query}`
+        ],
+        { timeout: 120000, maxBuffer: 10 * 1024 * 1024 }
+      );
     }
 
-    const mp3 = await fsp.readFile(outMp3);
+    // Buscar el archivo generado (a veces queda con otro nombre si yt-dlp ajusta extensión)
+    const archivos = await fsp.readdir(tmpDir);
+    const generado = archivos.find((f) => f.endsWith('.mp3'))
+      ? path.join(tmpDir, archivos.find((f) => f.endsWith('.mp3')))
+      : null;
+
+    if (!generado || !fs.existsSync(generado)) {
+      throw new Error('No se generó el MP3');
+    }
+
+    const mp3 = await fsp.readFile(generado);
     if (!mp3 || mp3.length < 5000) {
       throw new Error('El archivo MP3 salió vacío');
     }
 
     return { mp3, titulo };
   } finally {
-    try { fs.rmSync(outMp3, { force: true }); } catch {}
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }
 }
 
@@ -3399,6 +3420,31 @@ if (command === 'setmenu' || command === 'resetmenu') {
             await reply(`🎵 Usa: \`!${command} <nombre de canción>\``);
             continue;
           }
+
+          const m_sg = await sock.sendMessage(from, { text: '⏳ Descargando audio completo en MP3...' }, { quoted: msg });
+          try {
+            const { mp3, titulo } = await obtenerCancionReal(consulta);
+
+            await sock.sendMessage(from, {
+              text: `✅ Lista: *${titulo}*`,
+              edit: m_sg.key
+            });
+
+            await sock.sendMessage(from, {
+              audio: mp3,
+              mimetype: 'audio/mpeg',
+              ptt: false,
+              fileName: `${titulo.replace(/[\\/:*?"<>|]/g, '').trim() || 'audio'}.mp3`
+            }, { quoted: msg });
+          } catch (e) {
+            console.error(`[${command}]:`, e.message);
+            try {
+              await sock.sendMessage(from, { text: '❌ No pude descargar la canción', edit: m_sg.key });
+            } catch {}
+            await reply('❌ No pude descargar esa canción ahorita. Prueba con otro nombre o artista.');
+          }
+          continue;
+        }
 
           const m_sg = await sock.sendMessage(from, { text: '⏳ Descargando con yt-dlp...' }, { quoted: msg });
           try {
