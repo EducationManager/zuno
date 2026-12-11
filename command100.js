@@ -106,7 +106,8 @@ module.exports = function crearCommand100({ leerDoc, guardarDoc, numDe, OWNER_NU
     'Responde ÚNICAMENTE con JSON: {"toxico":true} o {"toxico":false}. ' +
     'toxico=true solo si el mensaje tiene insultos o humillaciones dirigidos a una persona, acoso, amenazas, discurso de odio ' +
     '(racismo, xenofobia, homofobia, machismo, etc.), burlas por discapacidad o apariencia, o contenido sexual explícito dirigido a otros. ' +
-    'toxico=false para groserías suaves o enojo sin atacar a nadie, bromas entre amigos, jerga, críticas normales y cualquier mensaje común.';
+    'toxico=false para groserías suaves o enojo sin atacar a nadie, bromas entre amigos, jerga, críticas normales y cualquier mensaje común.' +
+    'Si envian un mensaje inapropiado y esta juntol, por ejemplo: eresunbotdemierda debes borrarlo y dar advertencias de no intentar saltarse los sistemas.';
 
   const cacheIA = new Map();
   let ventanaIA = [];
@@ -423,7 +424,7 @@ module.exports = function crearCommand100({ leerDoc, guardarDoc, numDe, OWNER_NU
       }
 
       // 7. Antitóxico (IA Groq si está disponible; si no, lista de palabras)
-      if (cfg.antitoxico && texto) {
+      if (cfg.antitoxico && texto && !msg.key.fromMe) {
         if (groqClient) {
           const borrado = await moderarToxicoIA({ sock, msg, from, texto, cliente: groqClient });
           if (borrado) {
