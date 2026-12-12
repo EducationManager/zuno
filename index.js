@@ -4059,7 +4059,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const ran = respuestas[Math.floor(Math.random() * respuestas.length)];
           await reply(`🕹️ `Juegos`\n\n\`Oráculo:\` *${ran}*`);
         } 
-        else ifd(command === "ship")
+        else if(command === "ship")
         {
           const ctxd = contenido.extendedTextMessage?.contextInfo?
           const mencionar = ctxd.mentionedJid
