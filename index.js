@@ -1,4 +1,4 @@
-const express = require('express')
+﻿const express = require('express')
 const app = express()
 const CHISTES = require('./chistes.js')
 let ultimoQR = null;      // último QR emitido por WhatsApp (solo mientras no esté vinculado)
@@ -193,7 +193,7 @@ try {
 } catch (e) {
   console.error('[anime] no se pudo cargar anime.js:', e.message);
 }
-const consumidoPorSaudio = await manejarRespuestaAudioSaudio({ sock, msg, from, reply });
+const consumidoPorSaudio = manejarRespuestaAudioSaudio({ sock, msg, from, reply });
 if (consumidoPorSaudio) return;
 
 // 2. En tu bloque de comandos (soporta 'stickeraudio' y 'saudio'):
