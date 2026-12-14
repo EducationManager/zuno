@@ -5038,10 +5038,5 @@ if (command === 'setmenu' || command === 'resetmenu') {
   await restaurarSubBots();
 })().catch((e) => console.error('Error iniciando bot:', e));
   restaurarSubBots();
-})().catch((e) => console.error('Error al iniciar:', e));
-process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e));
-process.on('uncaughtException', (e) => console.error('uncaughtException:', e));
-  extras.iniciar();
-  leonBotStart();
-  restaurarSubBots();
-})().catch((e) => console.error('Error iniciando bot:', e));
+
+
