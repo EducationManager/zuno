@@ -193,7 +193,7 @@ try {
 } catch (e) {
   console.error('[anime] no se pudo cargar anime.js:', e.message);
 }
-const consumidoPorSaudio = manejarRespuestaAudioSaudio({ sock, msg, from, reply });
+const consumidoPorSaudio = await manejarRespuestaAudioSaudio({ sock, msg, from, reply });
 if (consumidoPorSaudio) return;
 
 // 2. En tu bloque de comandos (soporta 'stickeraudio' y 'saudio'):
@@ -3109,10 +3109,10 @@ if (command === 'setmenu' || command === 'resetmenu') {
          } else if (command === 'joke-en' || command === 'joke-es') {
               const lista = command === 'joke-en' ? CHISTES.en : CHISTES.es;
               const [pregunta, respuesta] = lista[Math.floor(Math.random() * lista.length)].split('|');
-              await reply(`🕹️ `Juegos`\n\n\`${pregunta}\`\n\n\`${respuesta}\``);
+              await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n\`${pregunta}\`\n\n\`${respuesta}\``);
         } else if (command === 'dado') {
           const random = Math.floor(Math.random() * 6) + 1;
-          await reply(`🕹️ `Juegos`\n\n🎲 *El dado cayó en:* \`${random}\``);
+          await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n🎲 *El dado cayó en:* \`${random}\``);
         
               
         } else if (command === 'menu') {
@@ -3923,23 +3923,23 @@ if (command === 'setmenu' || command === 'resetmenu') {
             '`Grand Theft Auto San Andreas`', '`Batman Arkham Asylum`'
           ];
           const chosen = games[Math.floor(Math.random() * games.length)];
-          await reply(`🕹️ `Juegos`\n\nTu videojuego aleatorio es: ${chosen}`);
+          await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nTu videojuego aleatorio es: ${chosen}`);
         } else if (command === 'probably') {
           const ctx = contenido.extendedTextMessage?.contextInfo;
           const menci = ctx?.mentionedJid?.[0];
           const autor = msg.key.participant || msg.key.remoteJid;
           if (!menci) {
-            await reply('🕹️ `Juegos`\n\n`Uso: !probably <@mención>`');
+            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n`Uso: !probably <@mención>`');
             continue;
           }
           const opciones = ['`gay`', '`exitoso`', '`inteligente`', '`rico`', '`anti pala supremo`'];
           const elegido = opciones[Math.floor(Math.random() * opciones.length)];
           await sock.sendMessage(from, {
-            text: `🕹️ `Juegos`\n\nEs probable que @${menci.split('@')[0]} sea: ${elegido}`,
+            text: `⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nEs probable que @${menci.split('@')[0]} sea: ${elegido}`,
             mentions: [autor, menci]
           }, { quoted: msg });
         } else if (command === 'help') {
-          await reply('🕹️ `Juegos`\n\n`Para ver la lista de comandos, usa: !menu`');
+          await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n`Para ver la lista de comandos, usa: !menu`');
         } else if (['insultar', 'bofetada', 'escaparse', 'puñetazo', 'abrazar', 'acurrucar', 'besar', 'beso', 'acariciar', 'patada', 'morder', 'cosquillas', 'picar', 'llorar', 'bailar', 'saludar', 'guiñar', 'sonrojar', 'reirse', 'dormir', 'chocar', 'saludo', 'mano', 'alimentar', 'disparar', 'lanzar', 'mirar', 'pensar', 'like', 'enojarse', 'burlarse', 'aburrirse', 'bostezar', 'sonreir', 'puchero', 'facepalm', 'correr', 'tonto'].includes(command)) {
           const ctx = contenido.extendedTextMessage?.contextInfo;
           const mencion = ctx?.mentionedJid?.[0];
@@ -3994,11 +3994,11 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
           const conMencion = !!mencion && soloNum(mencion) !== soloNum(autorJid);
           if (mencion && !conMencion && !act.solo) {
-            await reply('🕹️ `Juegos`\n\n❌ Menciona a *otra* persona.');
+            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n❌ Menciona a *otra* persona.');
             continue;
           }
           if (!conMencion && !act.solo) {
-            await reply(`🕹️ `Juegos`\n\nEl comando es: !${command} <@mención>`);
+            await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nEl comando es: !${command} <@mención>`);
             continue;
           }
 
@@ -4048,45 +4048,29 @@ if (command === 'setmenu' || command === 'resetmenu') {
         {
 
           if (!q) {
-            await reply('🕹️ `Juegos`\n\nEl comando es: !oraculo <tu-pregunta>');
+            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nEl comando es: !oraculo <tu-pregunta>');
             continue;
           }
           if (!q.includes('¿') && !q.includes('?')) {
-            await reply('🕹️ `Juegos`\n\nTu pregunta debe contener: ¿ o ?');
+            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nTu pregunta debe contener: ¿ o ?');
             continue;
           }
-          const respuestas = ['Sí', 'No', 'Obviamente que no', 'Obviamente que sí'];
+          const respuestas = ['Sí', 'No', 'Claro', 'Obvio no', 'Obvio sí'];
           const ran = respuestas[Math.floor(Math.random() * respuestas.length)];
-          await reply(`🕹️ `Juegos`\n\n\`Oráculo:\` *${ran}*`);
-        } 
-        else if(command === "ship")
-        {
-          const ctxd = contenido.extendedTextMessage?.contextInfo?
-          const mencionar = ctxd.mentionedJid
-          if(!mencionar.length < 2)
-          {
-            await reply("debes mencionar a 2 personas para shipear.")
-            continue
-          }
-          const p1 = mencionar[0]
-          const p2 = mencionar[2]
-          const n1 = String(p1).split('@').split(':')[0]
-          const n2 = String(p2).split('@').split(':')[0]
-          const ra_ship = Math.floor(Math.random() * 101)
-          await sock.sendMessage(from, {text: `❤ El amor entre: @${n1} y ${n2} es @${ra_ship}%`, mentions: [p1, p2]})
+          await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\n\`Oráculo:\` *${ran}*`);
         } else if (command === 'impostor') {
           if (!q || !['1', '2'].includes(q.trim())) {
-            await reply('🕹️ `Juegos`\n\nEl comando es: `!impostor <1|2>`\n1 = Aves | 2 = Objetos con pantalla');
+            await reply('⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nEl comando es: `!impostor <1|2>`\n1 = Aves | 2 = Objetos con pantalla');
             continue;
           }
           if (q.trim() === '1') {
             const aves = ['Cuervo', 'Águila', 'Gallina', 'Pato', 'Paloma', 'Gorrión', 'Canario', 'Loro', 'Tucán', 'Flamenco', 'Pingüino', 'Búho', 'Colibrí', 'Cisne', 'Halcón'];
             const ave = aves[Math.floor(Math.random() * aves.length)];
-            await reply(`🕹️ `Juegos`\n\nTu *Ave* es: \`${ave}\`\n\n*Borra este mensaje ("Eliminar para mí").*`);
+            await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nTu *Ave* es: \`${ave}\`\n\n*Borra este mensaje ("Eliminar para mí").*`);
           } else {
             const objetos = ['Televisor', 'Monitor', 'Laptop', 'Smartphone', 'Tablet', 'Smartwatch', 'Nintendo Switch', 'Steam Deck', 'Cámara digital', 'Proyector'];
             const obj = objetos[Math.floor(Math.random() * objetos.length)];
-            await reply(`🕹️ `Juegos`\n\nTu *Objeto* es: \`${obj}\`\n\n*Borra este mensaje ("Eliminar para mí").*`);
+            await reply(`⚡ *_🕹️ *ZONA RECREATIVA*_* ⚡\n\nTu *Objeto* es: \`${obj}\`\n\n*Borra este mensaje ("Eliminar para mí").*`);
           }
 
         } else if (command === 'trato') {
