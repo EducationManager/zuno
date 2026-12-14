@@ -193,7 +193,7 @@ try {
 } catch (e) {
   console.error('[anime] no se pudo cargar anime.js:', e.message);
 }
-const consumidoPorSaudio = manejarRespuestaAudioSaudio({ sock, msg, from, reply });
+const consumidoPorSaudio = await manejarRespuestaAudioSaudio({ sock, msg, from, reply });
 if (consumidoPorSaudio) return;
 
 // 2. En tu bloque de comandos (soporta 'stickeraudio' y 'saudio'):
