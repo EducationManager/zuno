@@ -212,6 +212,75 @@ function getAjustes(botId) {
     ...(d.bots?.[botId] || {})
   };
 }
+async function descargarCompletaConYtDlp(consulta) {
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zuno-play-'));
+  try {
+    const query = /^https?:\/\//i.test(consulta) ? consulta : `ytsearch1:${consulta}`;
+    const outTemplate = path.join(tmpDir, 'audio.%(ext)s');
+    const mp3Path = path.join(tmpDir, 'audio.mp3');
+
+    const args = [
+      '--no-playlist',
+      '--no-warnings',
+      '--format', 'bestaudio[ext=m4a]/bestaudio/best',
+      '--extract-audio',
+      '--audio-format', 'mp3',
+      '--audio-quality', '192K',
+      '--ffmpeg-location', FFMPEG_PATH,
+      '--print', '%(title)s',
+      '--output', outTemplate
+    ];
+
+    // Usa cookies.txt si existe en disco
+    if (YTDLP_COOKIES && fs.existsSync(YTDLP_COOKIES)) {
+      args.push('--cookies', YTDLP_COOKIES);
+    }
+
+    args.push(query);
+
+    const { stdout } = await execFileAsync(YTDLP_PATH, args, {
+      timeout: 180000,
+      maxBuffer: 10 * 1024 * 1024
+    });
+
+    const titulo =
+      String(stdout || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .pop() || consulta;
+
+    // Si yt-dlp ya generó audio.mp3, lo leemos; si quedó con otra extensión, lo convertimos con ffmpeg
+    let finalMp3 = mp3Path;
+    if (!fs.existsSync(finalMp3)) {
+      const files = await fsp.readdir(tmpDir);
+      const descargado = files.find((f) => f.startsWith('audio.') && !f.endsWith('.part') && !f.endsWith('.ytdl'));
+      if (!descargado) {
+        throw new Error('No se generó el archivo de audio.');
+      }
+      const rawInput = path.join(tmpDir, descargado);
+      await execFileAsync(FFMPEG_PATH, [
+        '-hide_banner',
+        '-y',
+        '-loglevel', 'error',
+        '-i', rawInput,
+        '-vn',
+        '-acodec', 'libmp3lame',
+        '-ab', '192k',
+        mp3Path
+      ], { timeout: 120000 });
+    }
+
+    const mp3 = await fsp.readFile(finalMp3);
+    if (!mp3 || mp3.length < 1024) {
+      throw new Error('El archivo MP3 descargado está vacío o corrupto.');
+    }
+
+    return { mp3, titulo, preview: false };
+  } finally {
+    await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
 function setAjuste(botId, cambios) {
   const d = leerDatos();
   d.bots = d.bots || {};
@@ -2793,6 +2862,50 @@ if (command === 'setmenu' || command === 'resetmenu') {
           }
 
       }
+       else if (command === 'play' || command === 'spotify') {
+  const reaccionar = (emoji) => sock.sendMessage(from, { react: { text: emoji, key: msg.key } }).catch(() => {});
+  try {
+    const consulta = (q || obtenerTextoCitado(contenido)).trim();
+    if (!consulta) {
+      await reply(`🎵 Usa: \`!${command} <nombre de canción>\``);
+      continue;
+    }
+
+    await reaccionar('🔎');
+
+    let resultado;
+    try {
+      resultado = await descargarCompletaConYtDlp(consulta);
+    } catch (ytErr) {
+      console.warn(`[${command}] yt-dlp falló, probando respaldo:`, ytErr?.message || ytErr);
+      if (typeof obtenerCancion === 'function') {
+        resultado = await obtenerCancion(consulta);
+      } else {
+        throw ytErr;
+      }
+    }
+
+    const { mp3, titulo, preview } = resultado;
+    const nombreLimpio = `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`;
+
+    if (preview) {
+      await reply(`ℹ️ Solo encontré una vista previa de 30 s de *${titulo}*.`);
+    }
+
+    await sock.sendMessage(from, {
+      audio: mp3,
+      mimetype: 'audio/mpeg',
+      ptt: false,
+      fileName: nombreLimpio
+    }, { quoted: msg });
+
+    await reaccionar('✅');
+  } catch (e) {
+    console.error(`[${command}]:`, e);
+    await reaccionar('❌');
+    await reply('❌ No encontré esa canción. Prueba con otro nombre o agrega el artista (ej: `!play medusa funk dj`).');
+  }
+}
       else if (command === 'activar-bienvenida' || command === 'desactivar-bienvenida') {
         if (!esOwner) { await reply('Solo el dueño del bot puede activar/desactivar la bienvenida.'); continue; }
         const on = command === 'activar-bienvenida';
