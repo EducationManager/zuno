@@ -193,10 +193,7 @@ try {
 } catch (e) {
   console.error('[anime] no se pudo cargar anime.js:', e.message);
 }
-const consumidoPorSaudio = await manejarRespuestaAudioSaudio({ sock, msg, from, reply });
-if (consumidoPorSaudio) return;
 
-// 2. En tu bloque de comandos (soporta 'stickeraudio' y 'saudio'):
 // ── Módulo de duelos con economía, armas, tienda, apuestas y +300 coins al ganar ──
 const crearSistemaDuelo = require('./duelo.js');
 const duelo = crearSistemaDuelo({ leerDoc, guardarDoc, numDe });
@@ -1560,253 +1557,87 @@ async function manejarAudioPendiente({ sock, msg, from }) {
   return true;
 }
 
-// Helper para extraer mensajes anidados (ephemeral, viewOnce, edited, etc.)
-function unwrapMsg(m) {
-  let curr = m;
-  while (curr) {
-    if (curr.ephemeralMessage?.message) curr = curr.ephemeralMessage.message;
-    else if (curr.viewOnceMessage?.message) curr = curr.viewOnceMessage.message;
-    else if (curr.viewOnceMessageV2?.message) curr = curr.viewOnceMessageV2.message;
-    else if (curr.viewOnceMessageV2Extension?.message) curr = curr.viewOnceMessageV2Extension.message;
-    else if (curr.documentWithCaptionMessage?.message) curr = curr.documentWithCaptionMessage.message;
-    else if (curr.editedMessage?.message) curr = curr.editedMessage.message;
-    else break;
-  }
-  return curr;
-}
-
-// Extrae tanto el mensaje actual como el mensaje citado (quoted) si existe
-function extraerMediaActualYCitada(msg) {
-  const actual = unwrapMsg(msg?.message) || {};
-  const ctx =
-    actual.extendedTextMessage?.contextInfo ||
-    actual.imageMessage?.contextInfo ||
-    actual.videoMessage?.contextInfo ||
-    actual.stickerMessage?.contextInfo ||
-    actual.audioMessage?.contextInfo ||
-    null;
-
-  const citada = unwrapMsg(ctx?.quotedMessage) || null;
-
-  // Armamos un pseudo-msg para la citada conservando stanzas/contexto si buscarMedia lo usa
-  const msgCitado = citada
-    ? {
-        ...msg,
-        key: {
-          ...msg.key,
-          id: ctx.stanzaId || msg.key?.id,
-          participant: ctx.participant || msg.key?.participant
-        },
-        message: citada
-      }
-    : null;
-
-  const mediaActual = buscarMedia(msg);
-  const mediaCitada = msgCitado ? buscarMedia(msgCitado) : null;
-
-  return { mediaActual, mediaCitada };
-}
-
-function esAudioMedia(media) {
-  return media?.tipo === 'audioMessage';
-}
-
-function esStickerMedia(media) {
-  return media?.tipo === 'stickerMessage';
-}
-
-function esVideoMedia(media) {
-  return media?.tipo === 'videoMessage';
-}
-
-function esImagenMedia(media) {
-  return media?.tipo === 'imageMessage';
-}
-
-function inyectarMetaSeguro(buf, msg) {
-  try {
-    const packName =
-      (typeof bot_name !== 'undefined' && bot_name) ||
-      (typeof subbot_name !== 'undefined' && subbot_name) ||
-      'Sticker Pack';
-
-    const metaJson = Buffer.from(
-      JSON.stringify({
-        'sticker-pack-id': 'zuno-bot',
-        'sticker-pack-name': String(packName),
-        'sticker-pack-publisher': `From ${msg?.pushName || 'Usuario'}`
-      })
-    );
-
-    const exif = Buffer.concat([
-      Buffer.from([
-        0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57,
-        0x07, 0x00,
-        metaJson.length & 255,
-        (metaJson.length >> 8) & 255,
-        (metaJson.length >> 16) & 255,
-        (metaJson.length >> 24) & 255,
-        0x16, 0x00, 0x00, 0x00
-      ]),
-      metaJson
-    ]);
-
-    return ponerExifWebp(buf, exif);
-  } catch (err) {
-    console.warn('[saudio] No se pudo inyectar EXIF, usando buffer original:', err?.message || err);
-    return buf;
-  }
-}
-
-async function convertirAudioAOpus(sock, audioMedia) {
-  const bufAudio = await descargarMediaSeguro(sock, audioMedia.origen);
-  const r = await aOpus(bufAudio, SEG_AUDIO_MAX);
-  if (!r?.audio) {
-    throw new Error('No se pudo procesar el audio.');
-  }
-  return r.audio;
-}
-
 async function comandoSaudio({ sock, msg, from, reply }) {
   limpiarSesionesSaudio();
-
   if (!soporteAudioStickerOk) {
-    return reply(`\n\n❌ Stickers con sonido no disponibles: ${errorSoporteAudioSticker}`);
+    return reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Stickers con sonido no disponibles: ${errorSoporteAudioSticker}`);
   }
 
-  const uso =
-    '\n\n🎧 *STICKER CON SONIDO*\n\n' +
-    'Responde a un video, imagen o sticker con *!stickeraudio* (o envía un audio respondiendo a un sticker).\n' +
-    '• *Video con sonido:* uso sus primeros 5 segundos de audio.\n' +
-    '• *Imagen, sticker o video sin sonido:* te pediré una nota de voz o audio (máx. ' + SEG_AUDIO_MAX + ' s).';
-
-  const { mediaActual, mediaCitada } = extraerMediaActualYCitada(msg);
-
-  // Elegimos sticker/imagen/video y audio tanto si vienen en el mensaje actual como en el citado
-  const candidatosNoAudio = [mediaActual, mediaCitada].filter(
-    (m) => m && (esStickerMedia(m) || esVideoMedia(m) || esImagenMedia(m))
-  );
-  const candidatoAudio = [mediaActual, mediaCitada].find((m) => esAudioMedia(m)) || null;
-
-  const targetMedia = candidatosNoAudio[0] || null;
-
-  if (!targetMedia) {
-    return reply(uso);
+  const uso = '⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n 🎧 *STICKER CON SONIDO*\n\nResponde a un video, imagen o sticker con *!saudio*.\n• Video con sonido: uso sus primeros 5 segundos de audio.\n• Imagen, sticker o video sin sonido: te pediré una nota de voz (máx. 10 s).';
+  const media = buscarMedia(msg);
+  if (!media) return reply(uso);
+  if (!media.origen) {
+    return reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No pude descargar ese archivo (se envió antes de que el bot estuviera activo).\nEnvíalo de nuevo con !saudio en el pie de foto.');
   }
 
-  if (!targetMedia.origen || (candidatoAudio && !candidatoAudio.origen)) {
-    return reply(
-      '\n\n❌ No pude descargar ese archivo (se envió antes de que el bot estuviera activo o falta origen).\n' +
-      'Envíalo de nuevo con *!stickeraudio*.'
-    );
-  }
+  const inyectarMeta = (buf) => {
+    const metaJson = Buffer.from(JSON.stringify({
+      'sticker-pack-id': 'leonex-bot',
+      'sticker-pack-name': `${bot_name || subbot_name}`,
+      'sticker-pack-publisher': `From ${msg.pushName || 'Usuario'}`
+    }));
+    const exif = Buffer.concat([
+      Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57, 0x07, 0x00, metaJson.length & 255, (metaJson.length >> 8) & 255, (metaJson.length >> 16) & 255, (metaJson.length >> 24) & 255, 0x16, 0x00, 0x00, 0x00]),
+      metaJson
+    ]);
+    return ponerExifWebp(buf, exif);
+  };
 
   try {
-    await reply('⏳ `Creando Sticker Con Audio` ⏳');
-
-    const original = await descargarMediaSeguro(sock, targetMedia.origen);
+    await reply('⏳ `Creando Sticker Con Audio`⏳ ');
+    const original = await descargarMediaSeguro(sock, media.origen);
     const clave = claveSesionSaudio(msg);
 
-    let sticker;
-    let animado = false;
+    if (media.tipo === 'stickerMessage') {
+      sesionesSaudio.set(clave, {
+        sticker: inyectarMeta(original),
+        animado: Boolean(media.info.isAnimated),
+        expira: Date.now() + SESION_TTL_MS
+      });
+      return reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🎨 Sticker listo. Envíame ahora un *audio de máximo ${SEG_AUDIO_MAX} segundos* (nota de voz o archivo de audio).\n⏱️ Tienes 2 minutos.`);
+    }
 
-    if (esStickerMedia(targetMedia)) {
-      sticker = inyectarMetaSeguro(original, msg);
-      animado = Boolean(targetMedia.info?.isAnimated);
-    } else {
-      const esVideo = esVideoMedia(targetMedia);
-      sticker = inyectarMetaSeguro(await crearStickerWebp(original, esVideo), msg);
-      animado = esVideo;
+    const esVideo = media.tipo === 'videoMessage';
+    const sticker = inyectarMeta(await crearStickerWebp(original, esVideo));
 
-      // Si es video y NO se adjuntó un audio explícito, intentamos sacar los primeros segundos del video
-      if (esVideo && !candidatoAudio) {
-        let audioVideo = null;
-        try {
-          const r = await aOpus(original, SEG_VIDEO);
-          if (r?.maxDb !== null && r?.maxDb !== undefined && r.maxDb >= -50 && r.audio) {
-            audioVideo = r.audio;
-          }
-        } catch {
-          /* sin pista de audio útil */
-        }
+    if (esVideo) {
+      let audio = null;
+      try {
+        const r = await aOpus(original, SEG_VIDEO);
+        if (r.maxDb !== null && r.maxDb >= -50) audio = r.audio;
+      } catch { /* sin pista de audio */ }
 
-        if (audioVideo) {
-          await enviarStickerConAudio(sock, from, sticker, audioVideo, true);
-          return;
-        }
+      if (audio) {
+        await enviarStickerConAudio(sock, from, sticker, audio, true);
+        return;
       }
     }
 
-    // Si ya venía un audio (por ejemplo, respondiste a un sticker enviando una nota de voz/audio)
-    if (candidatoAudio) {
-      const audioOpus = await convertirAudioAOpus(sock, candidatoAudio);
-      await enviarStickerConAudio(sock, from, sticker, audioOpus, animado);
-      return;
-    }
-
-    // Si aún no hay audio, guardamos sesión para el siguiente mensaje de audio
     sesionesSaudio.set(clave, {
       sticker,
-      animado,
+      animado: esVideo,
       expira: Date.now() + SESION_TTL_MS
     });
-
-    const prefijo = esStickerMedia(targetMedia) ? '🎨 Sticker listo' : '🖼️ Sticker listo';
-    return reply(
-      `\n\n${prefijo}. Envíame ahora un *audio de máximo ${SEG_AUDIO_MAX} segundos* (nota de voz o archivo de audio).\n⏱️ Tienes 2 minutos.`
-    );
+    return reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🖼️ Sticker listo. Envíame ahora un *audio de máximo ${SEG_AUDIO_MAX} segundos* (nota de voz o archivo de audio).\n⏱️ Tienes 2 minutos.`);
   } catch (e) {
     console.error('[saudio] error:', e);
-    return reply(
-      '\n\n❌ No pude preparar el sticker con sonido.\n_Detalle: ' +
-        String(e?.message || e).slice(0, 250) +
-        '_'
-    );
+    return reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No pude preparar el sticker con sonido.\n_Detalle: ' + String(e.message || e).slice(0, 250) + '_');
   }
+
+}
+const TIEMPO_MUERTE_CLAN_MS = 24 * 60 * 60 * 1000;
+
+function jidClanBase(jid = '') {
+  return String(jid).split('@')[0].split(':')[0].replace(/\D/g, '');
+}
+// ── Sistema de Casamiento completo ───────────────────────────────────────────
+const TIEMPO_PROPUESTA_MS = 2 * 60 * 1000; // 2 minutos para aceptar/rechazar
+const propuestasMatrimonio = new Map(); // clave -> { deJid, paraJid, keysObjetivo: Set, chatJid, expira }
+
+function jidCasamientoBase(jid = '') {
+  return String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '');
 }
 
-// Llama a esto en tu listener principal ANTES de procesar comandos normales
-async function manejarRespuestaAudioSaudio({ sock, msg, from, reply }) {
-  limpiarSesionesSaudio();
-  const clave = claveSesionSaudio(msg);
-  const sesion = sesionesSaudio.get(clave);
-  if (!sesion) return false;
-
-  if (Date.now() > sesion.expira) {
-    sesionesSaudio.delete(clave);
-    return false;
-  }
-
-  const media = buscarMedia(msg);
-  if (!esAudioMedia(media)) return false;
-
-  if (!media.origen) {
-    await reply('\n\n❌ No pude descargar ese audio. Envíalo de nuevo.');
-    return true;
-  }
-
-  sesionesSaudio.delete(clave);
-
-  try {
-    await reply('⏳ `Uniendo sticker y audio` ⏳');
-    const audioOpus = await convertirAudioAOpus(sock, media);
-    await enviarStickerConAudio(sock, from, sesion.sticker, audioOpus, sesion.animado);
-  } catch (e) {
-    console.error('[saudio-audio] error:', e);
-    await reply(
-      '\n\n❌ No pude unir el audio al sticker.\n_Detalle: ' +
-        String(e?.message || e).slice(0, 250) +
-        '_'
-    );
-  }
-
-  return true;
-}
-
-module.exports = {
-  comandoSaudio,
-  manejarRespuestaAudioSaudio
-};
 async function obtenerClavesUsuarioCasamiento(sock, from, jid) {
   const keys = new Set();
   const base = jidCasamientoBase(jid);
@@ -2215,7 +2046,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           if (!esOwner) { await reply('No eres dueño del bot.'); continue; }
           const on = command === 'activarbot';
           setAjuste(botId, { activo: on });
-          await reply(`\n\nBOT STATUS: *${on ? 'ACTIVADO' : 'DESACTIVADO'}*`);
+          await reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nBOT STATUS: *${on ? 'ACTIVADO' : 'DESACTIVADO'}*`);
           continue;
         }
 
@@ -2339,7 +2170,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
         } else if (command === 'ruleta') {
           const randomNumber = Math.floor(Math.random() * 10);
           await reply('⏳ Girando ruleta ⏳');
-          await reply(`\n\nLa ruleta cayó en el número: *${randomNumber}*`);
+          await reply(`⚡ 🕹️ *ZONA RECREATIVA* ⚡\n\nLa ruleta cayó en el número: *${randomNumber}*`);
 
         
         } else if (command === 'crear-clan') {
@@ -2936,11 +2767,11 @@ if (command === 'setmenu' || command === 'resetmenu') {
           await reply(`⚡ *_Games_* ⚡\n\n${result}`);
         } else if (command === 'tiktok-audio') {
           if (!q) {
-            await reply('\n\n❌ Uso: !tiktok-audio <tu-video>');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Uso: !tiktok-audio <tu-video>');
             continue;
           }
           if (!q.includes('tiktok.com')) {
-            await reply('\n\n❌ El link es incorrecto, revisa la ortografía.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ El link es incorrecto, revisa la ortografía.');
             continue;
           }
           await reply('⏳ Extrayendo audio ⏳');
@@ -2948,7 +2779,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             const json = { code: 0, data: await consultarTikwm(q) };
             const audioUrl = json?.data?.music || json?.data?.play;
             if (json?.code !== 0 || !audioUrl) {
-              await reply('\n\n❌ No se pudo extraer el audio.');
+              await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No se pudo extraer el audio.');
               continue;
             }
             await sock.sendMessage(from, {
@@ -2958,7 +2789,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             }, { quoted: msg });
           } catch (e) {
             console.error('[tiktok-audio]:', e);
-            await reply('\n\n❌ Error al obtener el audio, inténtalo más tarde.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Error al obtener el audio, inténtalo más tarde.');
           }
 
       }
@@ -2976,7 +2807,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           meta = await sock.groupMetadata(from);
         } catch(e)
         {
-          return reply(`\n\nDebes usar este comando en un grupo(Solo si eres dueño del bot)`)
+          return reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nDebes usar este comando en un grupo(Solo si eres dueño del bot)`)
         }
         const ids = meta.participants.map((p) => p.id);
         const list = ids.map((id) => `@${id.split('@')[0]}`).join(' ');
@@ -2992,7 +2823,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           try {
             const consulta = (q || obtenerTextoCitado(contenido)).trim();
             if (!consulta) {
-              await reply('\n\n🔎 Uso: !tiktoks <búsqueda>');
+              await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🔎 Uso: !tiktoks <búsqueda>');
               continue;
             }
             const videos = (await buscarTikTok(consulta, 5)).slice(0, 5);
@@ -3003,20 +2834,20 @@ if (command === 'setmenu' || command === 'resetmenu') {
                 `   👤 @${usuario} · ⏱️ ${formatearDuracion(v.duration) || '—'} · ▶️ ${compactarNumero(v.play_count)}\n` +
                 `   🔗 https://www.tiktok.com/@${usuario}/video/${v.video_id}`;
             });
-            await reply(`\n\n🔎 *TikTok:* ${consulta}\n\n${lineas.join('\n\n')}\n\n_Descarga uno con_ *!tiktok <link>*`);
+            await reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🔎 *TikTok:* ${consulta}\n\n${lineas.join('\n\n')}\n\n_Descarga uno con_ *!tiktok <link>*`);
           } catch (e) {
             console.error('[tiktoks]:', e);
-            await reply(`\n\n❌ No pude buscar en TikTok (${String(e.message || 'error').slice(0, 120)}).`);
+            await reply(`⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No pude buscar en TikTok (${String(e.message || 'error').slice(0, 120)}).`);
           }
         } else if (command === 'tiktok') {
           if (!q) {
-            await reply('\n\n❌ Uso: !tiktok <URL>');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Uso: !tiktok <URL>');
             continue;
           }
 
           else if (!/tiktok\.com/i.test(q))
           {
-            await reply('\n\n❌ El link es incorrecto');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ El link es incorrecto');
             continue;
           }
           try {
@@ -3053,7 +2884,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
               video: convertido,
               mimetype: 'video/mp4',
               caption:
-                `\n` +
+                `⚡ *_🛠️ HERRAMIENTAS_* ⚡\n` +
                 `\`Title:\` _${title || 'Desconocido'}_\n\n` +
                 `\`Creador:\` *_${creador}_*\n\n` +
                 `\`Comentarios:\` *_${comments}_*\n\n` +
@@ -3063,19 +2894,19 @@ if (command === 'setmenu' || command === 'resetmenu') {
             }, { quoted: msg });
           } catch (e) {
             console.error('[tiktok]:', e);
-            await reply('\n\n❌ Ocurrió un error al descargar el video, inténtalo más tarde.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Ocurrió un error al descargar el video, inténtalo más tarde.');
           }
         } else if (command === 'youtube') {
           let archivo;
           try {
             if (!q) {
-              await reply('\n\n❌ Uso: !youtube <URL>');
+              await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Uso: !youtube <URL>');
               continue;
             }
             const parsedUrl = new URL(q.trim());
             const hostsValidos = ['youtube.com', 'www.youtube.com', 'youtu.be', 'm.youtube.com'];
             if (!hostsValidos.includes(parsedUrl.hostname)) {
-              await reply('\n\n❌ Enlace de YouTube inválido.');
+              await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Enlace de YouTube inválido.');
               continue;
             }
 
@@ -3096,11 +2927,11 @@ if (command === 'setmenu' || command === 'resetmenu') {
             await sock.sendMessage(from, {
               video,
               mimetype: 'video/mp4',
-              caption: '\n\nTu video ha sido descargado.'
+              caption: '⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu video ha sido descargado.'
             }, { quoted: msg });
           } catch (error) {
             console.error('YT-DLP:', error);
-            await reply('\n\n❌ Error descargando el video.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Error descargando el video.');
           } finally {
             if (archivo) {
               try { fs.rmSync(archivo, { force: true }); } catch {}
@@ -3128,10 +2959,10 @@ if (command === 'setmenu' || command === 'resetmenu') {
             : '';
 
           const encabezado =
-           
-            '`' `      ${esSub ? (subbot_name || bot_name) : bot_name}\n` + '`' + 
-            `\n` +
-            
+            `┏━━━━━━━━━━━━━━━━━━━┓\n` +
+            `      ${esSub ? (subbot_name || bot_name) : bot_name}\n` +
+            `                        🟢\n` +
+            `┗━━━━━━━━━━━━━━━━━━━┛\n\n` +
             `> ¡Hola! ${nombre} \n> ${ler['list'] || '100+'} comandos.\n` +
             `> Prefijo: !\n\n` +
 
@@ -3794,15 +3625,15 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const ahora = Date.now()
           const tiempoPasado = ahora - ultimavez
 
-          if(tiempoPasado < coldown) return reply("\n\nDebes esperar 40 segundos.")
+          if(tiempoPasado < coldown) return reply("⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nDebes esperar 40 segundos.")
           ultimavez = ahora
           try {
-            if(!q) return reply("\n\nDebes ingresar: !ai <tu-imagen-prompt>")
+            if(!q) return reply("⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nDebes ingresar: !ai <tu-imagen-prompt>")
               const api = `https://image.pollinations.ai/prompt/${encodeURIComponent(q)}?width=512&height=512&seed=&nologo=true`
-              sock.sendMessage(from, {image: {url: api}, caption:'\n\nTu imagen ha sido generada.' }, {quoted:msg})
+              sock.sendMessage(from, {image: {url: api}, caption:'⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu imagen ha sido generada.' }, {quoted:msg})
           } catch(unhandledRejection)
           {
-            reply("\n\nAlgo falló al generar la imagen-")
+            reply("⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nAlgo falló al generar la imagen-")
           }
 
           }
@@ -4075,7 +3906,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
 
         } else if (command === 'trato') {
           if (!q) {
-            await reply('\n\n🤝 Uso: `!trato @usuario <detalle del trato>`\nEjemplo: `!trato @jose me debe 50 dólares`');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🤝 Uso: `!trato @usuario <detalle del trato>`\nEjemplo: `!trato @jose me debe 50 dólares`');
             continue;
           }
 
@@ -4098,7 +3929,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           guardar(db);
 
           await sock.sendMessage(from, {
-            text: `\n\n🤝 *Trato guardado (#${db.tratos[from].length})*\n\n📝 *Detalle:* ${q}\n👤 *Registrado por:* @${autorJid.split('@')[0]}`,
+            text: `⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n🤝 *Trato guardado (#${db.tratos[from].length})*\n\n📝 *Detalle:* ${q}\n👤 *Registrado por:* @${autorJid.split('@')[0]}`,
             mentions: [autorJid, ...mencionados]
           }, { quoted: msg });
 
@@ -4107,7 +3938,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const listaTratos = db.tratos?.[from] || [];
 
           if (!listaTratos.length) {
-            await reply('\n\n📭 No hay tratos registrados en este chat.\nUsa `!trato @usuario <detalle>` para agregar uno.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n📭 No hay tratos registrados en este chat.\nUsa `!trato @usuario <detalle>` para agregar uno.');
             continue;
           }
 
@@ -4120,7 +3951,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           });
 
           await sock.sendMessage(from, {
-            text: `\n\n📋 *TRATOS PENDIENTES*\n\n${lineas.join('\n\n')}\n\n💡 _Usa \`!pagado <número>\` para cerrar un trato._`,
+            text: `⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n📋 *TRATOS PENDIENTES*\n\n${lineas.join('\n\n')}\n\n💡 _Usa \`!pagado <número>\` para cerrar un trato._`,
             mentions: Array.from(menciones)
           }, { quoted: msg });
 
@@ -4130,7 +3961,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const listaTratos = db.tratos?.[from] || [];
 
           if (Number.isNaN(indice) || indice < 0 || indice >= listaTratos.length) {
-            await reply('\n\n❌ Indica un número válido de trato.\nRevisa la lista con `!tratos` y usa `!pagado <número>`.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Indica un número válido de trato.\nRevisa la lista con `!tratos` y usa `!pagado <número>`.');
             continue;
           }
 
@@ -4139,29 +3970,27 @@ if (command === 'setmenu' || command === 'resetmenu') {
           guardar(db);
 
           await sock.sendMessage(from, {
-            text: `\n\n✅ *Trato cerrado y eliminado:*\n~${eliminado.texto}~`,
+            text: `⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n✅ *Trato cerrado y eliminado:*\n~${eliminado.texto}~`,
             mentions: eliminado.mencionados || []
           }, { quoted: msg });
         }
           else if (command === 'qr-generate') {
           if (!q) {
-            await reply('\n\nEl comando es: !qr-generate <tu-texto>');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nEl comando es: !qr-generate <tu-texto>');
             continue;
           }
           if (q.length > 100) {
-            await reply('\n\nTu código QR debe tener como máximo 100 caracteres.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu código QR debe tener como máximo 100 caracteres.');
             continue;
           }
           const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=${encodeURIComponent(q)}`;
           await sock.sendMessage(from, {
             image: { url: qrUrl },
-            caption: `\n\nTu QR de: ${q} ha sido generado correctamente.`
+            caption: `⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\nTu QR de: ${q} ha sido generado correctamente.`
           }, { quoted: msg });
-        }// 1. Antes de parsear comandos o justo al inicio del handler de mensajes:
-
-        if (command === 'stickeraudio' || command === 'saudio') {
+        } else if (command === 'stickeraudio') {
           await comandoSaudio({ sock, msg, from, reply });
-        } else if (command === 's') {
+         } else if (command === 's') {
           const ctx = contenido.extendedTextMessage?.contextInfo;
           const quoted = ctx?.quotedMessage ? (normalizeMessageContent(ctx.quotedMessage) || ctx.quotedMessage) : null;
           const cacheado = quoted ? mediaCache.get(ctx.stanzaId) : null;
@@ -4170,7 +3999,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const tipo = ['imageMessage', 'videoMessage'].find((key) => targetMsg?.[key])
             || (/^image\//i.test(targetMsg?.documentMessage?.mimetype || '') ? 'documentMessage' : null);
           if (!tipo) {
-            await reply('\n\n❌ Envía una imagen o video, o responde a uno con !s');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Envía una imagen o video, o responde a uno con !s');
             continue;
           }
 
@@ -4183,7 +4012,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           }
 
           if (quoted && !cacheado && !info.url && !info.directPath) {
-            await reply('\n\n❌ No pude descargar ese archivo (se envió antes de que el bot estuviera activo).\nEnvíalo de nuevo con !s en el pie de foto.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ No pude descargar ese archivo (se envió antes de que el bot estuviera activo).\nEnvíalo de nuevo con !s en el pie de foto.');
             continue;
           }
 
@@ -4257,7 +4086,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             await sock.sendMessage(from, { sticker: ponerExifWebp(sticker, exif) }, { quoted: msg });
           } catch (err) {
             console.error('ERROR STICKER:', err);
-            await reply('\n\n❌ Error creando el sticker.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Error creando el sticker.');
           } finally {
             for (const f of [entrada, salida]) {
               try { fs.rmSync(f, { force: true }); } catch {}
@@ -4302,7 +4131,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const targetMsg = quoted || contenido;
 
           if (!targetMsg?.videoMessage) {
-            await reply('\n\n❌ Responde a un video o envíalo con `!mp3`.');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n❌ Responde a un video o envíalo con `!mp3`.');
             continue;
           }
 
@@ -4354,7 +4183,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           const json = await res.json();
           const level = Array.isArray(json) ? json[0] : null;
           if (!level || !level.songLink) {
-            await reply('\n\n`Sonido no encontrado.`');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n`Sonido no encontrado.`');
             continue;
           }
           await reply('⏳ `Descargando audio de GD` ⏳');
@@ -4366,7 +4195,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
             }, { quoted: msg });
           } catch (e) {
             console.error('[gdsong]:', e);
-            await reply('\n\n`Sonido no encontrado.`');
+            await reply('⚡ *_🛠️ HERRAMIENTAS_* ⚡\n\n`Sonido no encontrado.`');
           }
         } else if (command === 'nosound' || command === 'sinaudio') {
           try {
@@ -5204,6 +5033,14 @@ if (command === 'setmenu' || command === 'resetmenu') {
   bot_name = leerbot['name'] ?? 'ZUNO BOT';
   subbot_name = leerbot['subbotname'] ?? 'ZUNO SUBBOT';
 
+  extras.iniciar();
+  await leonBotStart();
+  await restaurarSubBots();
+})().catch((e) => console.error('Error iniciando bot:', e));
+  await restaurarSubBots();
+})().catch((e) => console.error('Error al iniciar:', e));
+process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e));
+process.on('uncaughtException', (e) => console.error('uncaughtException:', e));
   extras.iniciar();
   leonBotStart();
   restaurarSubBots();
