@@ -3706,32 +3706,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           await reply(chat.choices[0].message.content)
 
         
-        } else if (command === 'play' || command === 'spotify') {
-          const reaccionar = (emoji) => sock.sendMessage(from, { react: { text: emoji, key: msg.key } }).catch(() => {});
-          try {
-            const consulta = (q || obtenerTextoCitado(contenido)).trim();
-            if (!consulta) {
-              await reply(`🎵 Usa: \`!${command} <nombre de canción>\``);
-              continue;
             }
-
-            await reaccionar('🔎');
-            const { mp3, titulo, preview } = await obtenerCancion(consulta);
-
-            if (preview) await reply(`ℹ️ Solo encontré una vista previa de 30 s de *${titulo}*.`);
-            await sock.sendMessage(from, {
-              audio: mp3,
-              mimetype: 'audio/mpeg',
-              ptt: false,
-              fileName: `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`
-            }, { quoted: msg });
-            await reaccionar('✅');
-          } catch (e) {
-            console.error(`[${command}]:`, e);
-            await reaccionar('❌');
-            await reply('❌ No encontré esa canción. Prueba con otro nombre o agrega el artista (ej: `!play medusa funk dj`).');
-          }
-        }
 
         else if (command === 'imagen' || command === 'image')
         {
