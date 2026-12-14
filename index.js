@@ -18,7 +18,7 @@ app.get('/', (req, res) => {
 <script>new QRCode(document.getElementById('qr'),{text:${JSON.stringify(ultimoQR)},width:300,height:300,correctLevel:QRCode.CorrectLevel.L});</script>
 </body></html>`);
 });
-app.listen(process.env.PORT || 8000, () => console.log('🌐 Servidor web activo'));
+app.listen(process.env.PORT || 4000, () => console.log('🌐 Servidor web activo'));
 if (process.env.RENDER_EXTERNAL_URL) {
   setInterval(() => fetch(process.env.RENDER_EXTERNAL_URL).catch(() => {}), 10 * 60 * 1000);
 }
