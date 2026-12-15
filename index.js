@@ -212,6 +212,9 @@ function getAjustes(botId) {
     ...(d.bots?.[botId] || {})
   };
 }
+const YTDLP_BIN = process.env.YTDLP_PATH || 'yt-dlp';
+const YTDLP_COOKIES_FILE = process.env.YTDLP_COOKIES || path.join(process.cwd(), 'cookies.txt');
+
 async function descargarCancionCompleta(consulta) {
   const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zuno-full-'));
   try {
@@ -226,19 +229,18 @@ async function descargarCancionCompleta(consulta) {
       '--extract-audio',
       '--audio-format', 'mp3',
       '--audio-quality', '192K',
-      '--ffmpeg-location', FFMPEG_PATH,
-      // Imprime título y duración en segundos para asegurarnos de que NO sea un preview corto
+      '--ffmpeg-location', FFMPEG_BIN,
       '--print', '%(title)s|||%(duration)s',
       '--output', outTemplate
     ];
 
-    if (YTDLP_COOKIES && fs.existsSync(YTDLP_COOKIES)) {
-      args.push('--cookies', YTDLP_COOKIES);
+    if (YTDLP_COOKIES_FILE && fs.existsSync(YTDLP_COOKIES_FILE)) {
+      args.push('--cookies', YTDLP_COOKIES_FILE);
     }
 
     args.push(query);
 
-    const { stdout } = await execFileAsync(YTDLP_PATH, args, {
+    const { stdout } = await execFileAsync(YTDLP_BIN, args, {
       timeout: 240000,
       maxBuffer: 15 * 1024 * 1024
     });
@@ -254,7 +256,6 @@ async function descargarCancionCompleta(consulta) {
     const titulo = (tituloRaw || consulta).trim();
     const duracionSeg = Number(durRaw) || 0;
 
-    // Si dura 30s o menos (típico preview/clip), lo rechazamos para no mandarte basura corta
     if (duracionSeg > 0 && duracionSeg <= 35) {
       throw new Error(`El resultado parece un preview de ${duracionSeg}s.`);
     }
@@ -269,7 +270,7 @@ async function descargarCancionCompleta(consulta) {
         throw new Error('yt-dlp no generó el archivo de audio.');
       }
       const rawInput = path.join(tmpDir, descargado);
-      await execFileAsync(FFMPEG_PATH, [
+      await execFileAsync(FFMPEG_BIN, [
         '-hide_banner',
         '-y',
         '-loglevel', 'error',
