@@ -2872,7 +2872,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           }
 
       }
-} else if (command === 'play' || command === 'spotify') {
+ else if (command === 'play' || command === 'spotify') {
   const reaccionar = (emoji) => sock.sendMessage(from, { react: { text: emoji, key: msg.key } }).catch(() => {});
   try {
     const consulta = (q || obtenerTextoCitado(contenido)).trim();
