@@ -225,6 +225,7 @@ async function descargarCancionCompleta(consulta) {
     const args = [
       '--no-playlist',
       '--no-warnings',
+      '--extractor-args', 'youtube:player_client=tv,web_safari,android',
       '--format', 'bestaudio[ext=m4a]/bestaudio/best',
       '--extract-audio',
       '--audio-format', 'mp3',
@@ -234,8 +235,11 @@ async function descargarCancionCompleta(consulta) {
       '--output', outTemplate
     ];
 
+    // Copiamos cookies a tmpDir porque /etc/secrets es de solo lectura en Render
     if (YTDLP_COOKIES_FILE && fs.existsSync(YTDLP_COOKIES_FILE)) {
-      args.push('--cookies', YTDLP_COOKIES_FILE);
+      const cookiesTemp = path.join(tmpDir, 'cookies.txt');
+      await fsp.copyFile(YTDLP_COOKIES_FILE, cookiesTemp);
+      args.push('--cookies', cookiesTemp);
     }
 
     args.push(query);
@@ -264,7 +268,7 @@ async function descargarCancionCompleta(consulta) {
     if (!fs.existsSync(finalMp3)) {
       const files = await fsp.readdir(tmpDir);
       const descargado = files.find(
-        (f) => f.startsWith('track.') && !f.endsWith('.part') && !f.endsWith('.ytdl')
+        (f) => f.startsWith('track.') && !f.endsWith('.part') && !f.endsWith('.ytdl') && f !== 'cookies.txt'
       );
       if (!descargado) {
         throw new Error('yt-dlp no generó el archivo de audio.');
