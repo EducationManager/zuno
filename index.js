@@ -212,12 +212,12 @@ function getAjustes(botId) {
     ...(d.bots?.[botId] || {})
   };
 }
-async function descargarCompletaConYtDlp(consulta) {
-  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zuno-play-'));
+async function descargarCancionCompleta(consulta) {
+  const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'zuno-full-'));
   try {
     const query = /^https?:\/\//i.test(consulta) ? consulta : `ytsearch1:${consulta}`;
-    const outTemplate = path.join(tmpDir, 'audio.%(ext)s');
-    const mp3Path = path.join(tmpDir, 'audio.mp3');
+    const outTemplate = path.join(tmpDir, 'track.%(ext)s');
+    const mp3Path = path.join(tmpDir, 'track.mp3');
 
     const args = [
       '--no-playlist',
@@ -227,11 +227,11 @@ async function descargarCompletaConYtDlp(consulta) {
       '--audio-format', 'mp3',
       '--audio-quality', '192K',
       '--ffmpeg-location', FFMPEG_PATH,
-      '--print', '%(title)s',
+      // Imprime título y duración en segundos para asegurarnos de que NO sea un preview corto
+      '--print', '%(title)s|||%(duration)s',
       '--output', outTemplate
     ];
 
-    // Usa cookies.txt si existe en disco
     if (YTDLP_COOKIES && fs.existsSync(YTDLP_COOKIES)) {
       args.push('--cookies', YTDLP_COOKIES);
     }
@@ -239,24 +239,34 @@ async function descargarCompletaConYtDlp(consulta) {
     args.push(query);
 
     const { stdout } = await execFileAsync(YTDLP_PATH, args, {
-      timeout: 180000,
-      maxBuffer: 10 * 1024 * 1024
+      timeout: 240000,
+      maxBuffer: 15 * 1024 * 1024
     });
 
-    const titulo =
+    const lineaInfo =
       String(stdout || '')
         .split(/\r?\n/)
         .map((l) => l.trim())
-        .filter(Boolean)
-        .pop() || consulta;
+        .filter((l) => l.includes('|||'))
+        .pop() || '';
 
-    // Si yt-dlp ya generó audio.mp3, lo leemos; si quedó con otra extensión, lo convertimos con ffmpeg
+    const [tituloRaw, durRaw] = lineaInfo.split('|||');
+    const titulo = (tituloRaw || consulta).trim();
+    const duracionSeg = Number(durRaw) || 0;
+
+    // Si dura 30s o menos (típico preview/clip), lo rechazamos para no mandarte basura corta
+    if (duracionSeg > 0 && duracionSeg <= 35) {
+      throw new Error(`El resultado parece un preview de ${duracionSeg}s.`);
+    }
+
     let finalMp3 = mp3Path;
     if (!fs.existsSync(finalMp3)) {
       const files = await fsp.readdir(tmpDir);
-      const descargado = files.find((f) => f.startsWith('audio.') && !f.endsWith('.part') && !f.endsWith('.ytdl'));
+      const descargado = files.find(
+        (f) => f.startsWith('track.') && !f.endsWith('.part') && !f.endsWith('.ytdl')
+      );
       if (!descargado) {
-        throw new Error('No se generó el archivo de audio.');
+        throw new Error('yt-dlp no generó el archivo de audio.');
       }
       const rawInput = path.join(tmpDir, descargado);
       await execFileAsync(FFMPEG_PATH, [
@@ -268,15 +278,15 @@ async function descargarCompletaConYtDlp(consulta) {
         '-acodec', 'libmp3lame',
         '-ab', '192k',
         mp3Path
-      ], { timeout: 120000 });
+      ], { timeout: 180000 });
     }
 
     const mp3 = await fsp.readFile(finalMp3);
     if (!mp3 || mp3.length < 1024) {
-      throw new Error('El archivo MP3 descargado está vacío o corrupto.');
+      throw new Error('Archivo MP3 vacío o incompleto.');
     }
 
-    return { mp3, titulo, preview: false };
+    return { mp3, titulo, duracionSeg };
   } finally {
     await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -2862,48 +2872,44 @@ if (command === 'setmenu' || command === 'resetmenu') {
           }
 
       }
-       else if (command === 'play' || command === 'spotify') {
+} else if (command === 'play' || command === 'spotify') {
   const reaccionar = (emoji) => sock.sendMessage(from, { react: { text: emoji, key: msg.key } }).catch(() => {});
   try {
     const consulta = (q || obtenerTextoCitado(contenido)).trim();
     if (!consulta) {
-      await reply(`🎵 Usa: \`!${command} <nombre de canción>\``);
+      await reply(`🎵 Usa: \`!${command} <nombre de canción o link>\``);
       continue;
     }
 
     await reaccionar('🔎');
 
-    let resultado;
-    try {
-      resultado = await descargarCompletaConYtDlp(consulta);
-    } catch (ytErr) {
-      console.warn(`[${command}] yt-dlp falló, probando respaldo:`, ytErr?.message || ytErr);
-      if (typeof obtenerCancion === 'function') {
-        resultado = await obtenerCancion(consulta);
-      } else {
-        throw ytErr;
-      }
+    // Solo usa yt-dlp con cookies: nada de previews de 30s
+    const { mp3, titulo } = await descargarCancionCompleta(consulta);
+    const nombreLimpio = `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'cancion'}.mp3`;
+
+    // WhatsApp a veces rechaza mandar audios muy pesados como "audio" normal; si pasa de 15 MB lo enviamos como documento mp3
+    const excedeLimiteAudio = mp3.length > 15 * 1024 * 1024;
+
+    if (excedeLimiteAudio) {
+      await sock.sendMessage(from, {
+        document: mp3,
+        mimetype: 'audio/mpeg',
+        fileName: nombreLimpio
+      }, { quoted: msg });
+    } else {
+      await sock.sendMessage(from, {
+        audio: mp3,
+        mimetype: 'audio/mpeg',
+        ptt: false,
+        fileName: nombreLimpio
+      }, { quoted: msg });
     }
-
-    const { mp3, titulo, preview } = resultado;
-    const nombreLimpio = `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'audio'}.mp3`;
-
-    if (preview) {
-      await reply(`ℹ️ Solo encontré una vista previa de 30 s de *${titulo}*.`);
-    }
-
-    await sock.sendMessage(from, {
-      audio: mp3,
-      mimetype: 'audio/mpeg',
-      ptt: false,
-      fileName: nombreLimpio
-    }, { quoted: msg });
 
     await reaccionar('✅');
   } catch (e) {
     console.error(`[${command}]:`, e);
     await reaccionar('❌');
-    await reply('❌ No encontré esa canción. Prueba con otro nombre o agrega el artista (ej: `!play medusa funk dj`).');
+    await reply(`❌ No pude bajar la canción completa con yt-dlp.\n_Detalle: ${String(e?.message || e).slice(0, 200)}_`);
   }
 }
       else if (command === 'activar-bienvenida' || command === 'desactivar-bienvenida') {
