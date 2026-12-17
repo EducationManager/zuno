@@ -1396,27 +1396,60 @@ async function obtenerVistaPrevia(consulta) {
 
 // Orquesta todas las fuentes en silencio; solo deja el resumen en la consola del servidor
 async function obtenerCancion(consulta) {
-  const log = [];
-  const probar = async (nombre, fn) => {
-    try { const r = await fn(); log.push(`${nombre}: ok`); return r; }
-    catch (e) { log.push(`${nombre}: ${String(e.message || e).split('\n')[0].slice(0, 120)}`); return null; }
-  };
+  const query = String(consulta || '').trim();
+  if (!query) throw new Error('Escribe el nombre de la canción.');
 
-  let r = await probar('tiktok', () => obtenerAudioTikTok(consulta, true));
+  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&media=music&entity=song&limit=1`;
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+    signal: AbortSignal.timeout(15000)
+  });
+  if (!res.ok) throw new Error(`Error iTunes HTTP ${res.status}`);
 
-  if (!r) {
-    const video = await probar('yt-búsqueda', () => ytBuscar(consulta));
-    if (video && !(video.segundos && video.segundos > PLAY_MAX_SEG)) {
-      const mp3 = await probar('yt-descarga', () => obtenerAudioMp3(video));
-      if (mp3) r = { mp3, titulo: video.titulo || consulta, segundos: video.segundos };
-    }
+  const data = await res.json();
+  const track = data?.results?.[0];
+  if (!track?.previewUrl) {
+    throw new Error('No se encontró la canción en iTunes.');
   }
-  if (!r) r = await probar('tiktok-flexible', () => obtenerAudioTikTok(consulta, false));
-  if (!r) r = await probar('vista-previa', () => obtenerVistaPrevia(consulta));
 
-  console.log(`[play] "${consulta}" → ${log.join(' | ')}`);
-  if (!r) throw new Error('sin resultados');
-  return r;
+  const audioRes = await fetch(track.previewUrl, {
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+    signal: AbortSignal.timeout(20000)
+  });
+  if (!audioRes.ok) throw new Error('Error descargando el audio.');
+
+  const rawBuf = Buffer.from(await audioRes.arrayBuffer());
+  const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+  const tmpDir = path.join(os.tmpdir(), `itunes_${id}`);
+  const inFile = path.join(tmpDir, 'in.m4a');
+  const outMp3 = path.join(tmpDir, 'out.mp3');
+
+  await fsp.mkdir(tmpDir, { recursive: true });
+  try {
+    await fsp.writeFile(inFile, rawBuf);
+    await execFileAsync(
+      FFMPEG_BIN,
+      [
+        '-y', '-hide_banner', '-loglevel', 'error',
+        '-i', inFile, '-vn',
+        '-acodec', 'libmp3lame', '-ab', '128k', '-ar', '44100',
+        outMp3
+      ],
+      { timeout: 60000 }
+    );
+
+    const mp3 = await fsp.readFile(outMp3);
+    const titulo = `${track.artistName ? `${track.artistName} - ` : ''}${track.trackName || query}`.slice(0, 80);
+    return { mp3, titulo };
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+}
+function setAjuste(botId, cambios) {
+  const d = leerDatos();
+  d.bots = d.bots || {};
+  d.bots[botId] = { activo: true, bienvenida: true, ...(d.bots[botId] || {}), ...cambios };
+  guardarDatos(d);
 }
 
 // Texto del mensaje al que se responde (lo usan !play, !mayus, etc.)
@@ -2877,46 +2910,38 @@ if (command === 'setmenu' || command === 'resetmenu') {
           }
 
       }
- else if (command === 'play' || command === 'spotify') {
-  const reaccionar = (emoji) => sock.sendMessage(from, { react: { text: emoji, key: msg.key } }).catch(() => {});
-  try {
-    const consulta = (q || obtenerTextoCitado(contenido)).trim();
-    if (!consulta) {
-      await reply(`🎵 Usa: \`!${command} <nombre de canción o link>\``);
-      continue;
-    }
+           } else if (command === 'play' || command === 'spotify') {
+          const consulta = (q || obtenerTextoCitado(contenido)).trim();
+          if (!consulta) {
+            await reply(`🎵 Usa: \`!${command} <nombre de canción>\``);
+            continue;
+          }
 
-    await reaccionar('🔎');
+          const m_sg = await sock.sendMessage(from, { text: '⏳ Buscando canción...' }, { quoted: msg });
+          try {
+            const { mp3, titulo } = await obtenerCancion(consulta);
 
-    // Solo usa yt-dlp con cookies: nada de previews de 30s
-    const { mp3, titulo } = await descargarCancionCompleta(consulta);
-    const nombreLimpio = `${titulo.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80) || 'cancion'}.mp3`;
+            await sock.sendMessage(from, {
+              text: `🎵 *${titulo}*`,
+              edit: m_sg.key
+            });
 
-    // WhatsApp a veces rechaza mandar audios muy pesados como "audio" normal; si pasa de 15 MB lo enviamos como documento mp3
-    const excedeLimiteAudio = mp3.length > 15 * 1024 * 1024;
-
-    if (excedeLimiteAudio) {
-      await sock.sendMessage(from, {
-        document: mp3,
-        mimetype: 'audio/mpeg',
-        fileName: nombreLimpio
-      }, { quoted: msg });
-    } else {
-      await sock.sendMessage(from, {
-        audio: mp3,
-        mimetype: 'audio/mpeg',
-        ptt: false,
-        fileName: nombreLimpio
-      }, { quoted: msg });
-    }
-
-    await reaccionar('✅');
-  } catch (e) {
-    console.error(`[${command}]:`, e);
-    await reaccionar('❌');
-    await reply(`❌ No pude bajar la canción completa con yt-dlp.\n_Detalle: ${String(e?.message || e).slice(0, 200)}_`);
-  }
-}
+            await sock.sendMessage(from, {
+              audio: mp3,
+              mimetype: 'audio/mpeg',
+              ptt: false,
+              fileName: `${titulo.replace(/[\\/:*?"<>|]/g, '').trim() || 'audio'}.mp3`
+            }, { quoted: msg });
+          } catch (e) {
+            console.error(`[${command}]:`, e.message);
+            try {
+              await sock.sendMessage(from, { text: '❌ No encontré esa canción', edit: m_sg.key });
+            } catch {}
+            await reply(`❌ ${e.message}`);
+          }
+          continue;
+    
+        }
       else if (command === 'activar-bienvenida' || command === 'desactivar-bienvenida') {
         if (!esOwner) { await reply('Solo el dueño del bot puede activar/desactivar la bienvenida.'); continue; }
         const on = command === 'activar-bienvenida';
