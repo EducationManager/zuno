@@ -2910,7 +2910,7 @@ if (command === 'setmenu' || command === 'resetmenu') {
           }
 
       }
-           } else if (command === 'play' || command === 'spotify') {
+           else if (command === 'play' || command === 'spotify') {
           const consulta = (q || obtenerTextoCitado(contenido)).trim();
           if (!consulta) {
             await reply(`🎵 Usa: \`!${command} <nombre de canción>\``);
