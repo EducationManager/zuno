@@ -1,4 +1,5 @@
 ﻿const express = require('express')
+const busquedas = require('./busquedas.js');
 const app = express()
 const CHISTES = require('./chistes.js')
 let ultimoQR = null;      // último QR emitido por WhatsApp (solo mientras no esté vinculado)
